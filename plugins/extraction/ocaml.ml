@@ -304,7 +304,7 @@ let lexical_callback_arity r =
   List.find_map (fun arity ->
       let key = "soma.native.lexical_callback" ^ string_of_int arity in
       if Rocqlib.has_ref key && Rocqlib.check_ref key r.glob then Some arity else None)
-    [2; 3; 5; 6]
+    [3; 5; 6]
 
 (* Explicit Source scope only: avoid allocating nat eliminator handlers while
    retaining the actual checked branch bodies. The guards intentionally match

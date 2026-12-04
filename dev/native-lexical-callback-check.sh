@@ -8,7 +8,6 @@ host() { opam exec --switch="${SOMA_NATIVE_TEST_SWITCH:-kykeon}" -- "$@"; }
 cat > "$work/callbacks.soma" <<'SOMA'
 From Soma Require Import Native.
 From Corelib Require Import PrimInt63.
-Definition prepare2 offset := Export (lexical_callback2 (fun a b => Return (PrimInt63.sub (PrimInt63.add a offset) b))).
 Definition prepare3 (_ : unit) :=
   Export (lexical_callback3 (fun a b c => Return (PrimInt63.sub (PrimInt63.add a b) c))).
 Definition body5 a b c d e := Return (PrimInt63.sub (PrimInt63.add (PrimInt63.add a b) c) (PrimInt63.add d e)).
@@ -19,7 +18,7 @@ Definition prepare6 a :=
                         (PrimInt63.add (PrimInt63.add e f) g)))).
 Definition prepare_dynamic (f : PrimInt63.int -> PrimInt63.int -> PrimInt63.int -> program PrimInt63.int) :=
   Export (lexical_callback3 f).
-Definition main := (prepare2,(prepare3, (prepare5, (prepare6, prepare_dynamic)))).
+Definition main := (prepare3, (prepare5, (prepare6, prepare_dynamic))).
 SOMA
 "$SOMA" extract "$work/callbacks.soma" -o "$work/native" > "$work/extract.log" 2>&1
 cat > "$work/native/probe.ml" <<'ML'
@@ -33,11 +32,10 @@ let repeated make v =
   first == second
 
 let () =
-  let prepare2,(prepare3,(prepare5,(prepare6,prepare_dynamic))) = Prog.soma_main () in
+  let prepare3,(prepare5,(prepare6,prepare_dynamic)) = Prog.soma_main () in
   check "closed literal callback identity" (repeated original3 () = repeated prepare3 ());
   check "closed global callback identity" (repeated original5 () = repeated prepare5 ());
   check "capturing callback identity" (repeated original6 7 = repeated prepare6 7);
-  check "two arguments and capture" (prepare2 7 13 3 = 17);
   check "three arguments" (prepare3 () 13 7 3 = 17);
   check "five arguments" (prepare5 () 13 7 3 9 1 = 13);
   check "six arguments and capture" (prepare6 9 13 7 3 2 1 5 = 24);

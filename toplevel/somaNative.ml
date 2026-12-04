@@ -99,8 +99,6 @@ Extract Inductive Soma.Native.function_knot => "Soma_effect.entry"
        environment := Some value;
        next value)" ]
  "(fun _ _ -> failwith ""a native function knot cannot be inspected"")".
-Extract Inlined Constant Soma.Native.lexical_callback2 =>
- "(fun body () -> fun a b -> body a b ())".
 Extract Inlined Constant Soma.Native.lexical_callback3 =>
  "(fun body () -> fun a b c -> body a b c ())".
 Extract Inlined Constant Soma.Native.lexical_callback5 =>
