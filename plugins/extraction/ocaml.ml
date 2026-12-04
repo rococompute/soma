@@ -329,6 +329,32 @@ let standard_native_nat_case branches =
   | _ -> false
   with Not_found -> false
 
+(* A callback and its argument can be loaded at execution time when both
+   are already values. Preserve construction-time evaluation otherwise. *)
+let rec native_bound_value = function
+  | MLrel _ -> true
+  | MLglob r -> not (is_inline_custom r)
+  | MLcons (_, r, []) ->
+    Rocqlib.has_ref "core.unit.tt" && Rocqlib.check_ref "core.unit.tt" r.glob &&
+    is_custom r && String.equal (find_custom r) "()"
+  | MLmagic term -> native_bound_value term
+  | _ -> false
+
+let native_effect_constructor r runtime =
+  let ind = get_ind r in
+  Rocqlib.has_ref "soma.native.program" &&
+  Rocqlib.check_ref "soma.native.program" ind.glob &&
+  is_custom r && String.equal (find_custom r) runtime &&
+  is_custom ind && String.equal (find_custom ind) "Soma_effect.t"
+
+let native_callback_bind = function
+  | MLcons (_, bind, [MLcons (_, call, [fn; arg]); MLlam (name, next)])
+    when native_effect_constructor bind "Soma_effect.bind" &&
+         native_effect_constructor call "Soma_effect.call_callback" &&
+         native_bound_value fn && native_bound_value arg ->
+    Some (fn, arg, name, next)
+  | _ -> None
+
 let rec pp_expr table par env args =
   let apply st = pp_apply st par args
   and apply2 st = pp_apply2 st par args in
@@ -407,6 +433,30 @@ let rec pp_expr table par env args =
         apply2 (hv 0 (hov 2 (str "if" ++ spc () ++ pp c) ++ spc () ++
                       hov 2 (str "then" ++ spc () ++ pp a) ++ spc () ++
                       hov 2 (str "else" ++ spc () ++ pp b)))
+    | MLcons (_, export, [body])
+      when Rocqlib.has_ref "soma.native.entry" &&
+           Rocqlib.check_ref "soma.native.entry" (get_ind export).glob &&
+           is_custom export && String.equal (find_custom export) "Soma_effect.export" &&
+           is_custom (get_ind export) && String.equal (find_custom (get_ind export)) "Soma_effect.entry" ->
+        apply2 (pp_callback_sequence table env body)
+    | MLcons _ as term when Option.has_some (native_callback_bind term) ->
+        (* Fuse adjacent callback binds into ordinary ordered local bindings.
+           The resulting program remains a thunk until its caller runs it. *)
+        apply2 (str "fun () -> " ++ pp_callback_sequence table env term)
+    | MLcons (_, bind, [before; MLlam (name, next)])
+      when native_effect_constructor bind "Soma_effect.bind" ->
+        (* The first program may do work while it is being constructed.
+           Retain that program across executions of the enclosing thunk. *)
+        let temporary, _ = push_vars [Id.of_string "native_before"] env in
+        let bound = Id.print (List.hd temporary) in
+        let names, body_env = push_vars [id_of_mlid name] env in
+        if List.mem (List.hd temporary) names then
+          apply2 (pp_global table Cons bind ++ spc () ++
+            pp_tuple (pp_expr table true env []) [before; MLlam (name,next)])
+        else
+          apply2 (str "let " ++ bound ++ str " = " ++ pp_expr table false env [] before ++
+            str " in fun () -> let " ++ Id.print (List.hd names) ++ str " = " ++
+            bound ++ str " () in " ++ pp_callback_sequence table body_env next)
     | MLcons (_,r,a) as c ->
         assert (List.is_empty args);
         (match native_nat_literal c with
@@ -496,6 +546,27 @@ let rec pp_expr table par env args =
       let def = pp_expr table true env [] def in
       str "(ExtrNative.of_array [|" ++ tuple ++ str "|]" ++ spc () ++ def ++ str")"
 
+
+and pp_callback_sequence table env term =
+  match term with
+  | MLletin (name, value, next) ->
+    let names, body_env = push_vars [id_of_mlid name] env in
+    str "let " ++ Id.print (List.hd names) ++ str " = " ++
+    pp_expr table false env [] value ++ str " in" ++ spc () ++
+    pp_callback_sequence table body_env next
+  | MLcons (_, bind, [before; MLlam (name, next)])
+    when native_effect_constructor bind "Soma_effect.bind" ->
+    let names, body_env = push_vars [id_of_mlid name] env in
+    str "let " ++ Id.print (List.hd names) ++ str " = " ++
+    pp_callback_sequence table env before ++ str " in" ++ spc () ++
+    pp_callback_sequence table body_env next
+  | MLcons (_, call, [fn; arg])
+    when native_effect_constructor call "Soma_effect.call_callback" ->
+    pp_expr table true env [] fn ++ spc () ++ pp_expr table true env [] arg
+  | MLcons (_, return, [value])
+    when native_effect_constructor return "Soma_effect.return" ->
+    pp_expr table true env [] value
+  | _ -> pp_apply2 (pp_expr table false env [] term) true [str "()"]
 
 and pp_record_proj table par env typ t pv args =
   (* Can a match be printed as a mere record projection ? *)
