@@ -320,6 +320,11 @@ Register preparation as soma.native.preparation.
 
 (** Create an ordinary nonrecursive callback with the lexical captures of
     its body. The symbolic program uses a callback that ignores itself. *)
+Definition lexical_callback2 {A B R}
+    (body : A -> B -> program R) : program (callback A (callback B R)) :=
+  New_callback2 (fun _ a b => body a b).
+Register lexical_callback2 as soma.native.lexical_callback2.
+
 Definition lexical_callback3 {A B C R}
     (body : A -> B -> C -> program R) : program (callback A (callback B (callback C (R)))) :=
   New_callback3 (fun _ a b c => body a b c).
