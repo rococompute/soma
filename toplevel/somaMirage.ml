@@ -2978,8 +2978,13 @@ let build ~state ~source ~vo_file =
       "prog.ml", prog;
       "prog.mli", read_file (Filename.concat staging "prog.mli");
     ];
+    (* $SOMA_MIRAGE_PREFIX: the prefix of an installed switch, used without
+       opam (no opam root, no network), as in a builder unikernel. Its
+       project must be configured already, with its dependencies fetched. *)
+    let prefix = match Sys.getenv_opt "SOMA_MIRAGE_PREFIX" with
+      | Some p when p <> "" -> Some p | _ -> None in
     let no_image = getenv_default "SOMA_MIRAGE_NO_IMAGE" "0" = "1" ||
-      getenv_default "SOMA_MIRAGE_SWITCH" "" = "" in
+      (prefix = None && getenv_default "SOMA_MIRAGE_SWITCH" "" = "") in
     if no_image then check_project ~wasm ~libraries ~native_files dir else begin
     (* configured, and its dependencies fetched: a project whose make
        depends failed or never ran has a Makefile and no duniverse *)
@@ -2989,16 +2994,34 @@ let build ~state ~source ~vo_file =
     let setup = if configured && not config_changed && not deps_changed then ""
       else "mirage configure -t hvt && " ^ monorepo_lock ^
            (if native then " soma-ocaml-deps" else "") ^ " && make pull && " in
+    (match prefix with
+     | Some p when setup <> "" ->
+       error Pp.(str "SOMA_MIRAGE_PREFIX=" ++ str p ++ str " builds without opam or a network," ++
+                 spc () ++ str "so " ++ str dir ++ str " must already be configured for this program" ++
+                 spc () ++ str (if configured then "(its configuration or dependencies changed)."
+                                else "(it has no Makefile or duniverse).") ++ fnl () ++
+                 str "Prepare it where opam can fetch: SOMA_MIRAGE_SWITCH=SWITCH SOMA_MIRAGE_DIR=" ++
+                 str (Filename.dirname dir) ++ str " soma build PROGRAM.")
+     | _ -> ());
     let log = Filename.concat dir "build.log" in
     (* opam-monorepo (make depends) asks opam for the current switch,
        which opam exec --switch does not set when there is no default *)
     let execute commands =
-      let script = Printf.sprintf "export OPAMSWITCH=%s && cd %s && %s"
-          (Filename.quote switch) (Filename.quote dir) commands in
-      let cmd = Filename.quote_command "opam" ["exec"; "--switch=" ^ switch; "--"; "sh"; "-c"; script]
-          ~stdout:log ~stderr:log in
+      let cmd = match prefix with
+        | Some p ->
+          let script = Printf.sprintf
+              "export PATH=%s/bin:\"$PATH\" OPAM_SWITCH_PREFIX=%s CAML_LD_LIBRARY_PATH=%s/lib/stublibs:%s/lib/ocaml/stublibs && cd %s && %s"
+              (Filename.quote p) (Filename.quote p) (Filename.quote p) (Filename.quote p)
+              (Filename.quote dir) commands in
+          Filename.quote_command "sh" ["-c"; script] ~stdout:log ~stderr:log
+        | None ->
+          let script = Printf.sprintf "export OPAMSWITCH=%s && cd %s && %s"
+              (Filename.quote switch) (Filename.quote dir) commands in
+          Filename.quote_command "opam" ["exec"; "--switch=" ^ switch; "--"; "sh"; "-c"; script]
+            ~stdout:log ~stderr:log in
       if Sys.command cmd <> 0 then
-        error Pp.(str "building the image failed (opam switch " ++ str switch ++
+        error Pp.(str "building the image failed (" ++
+                  str (match prefix with Some p -> "prefix " ^ p | None -> "opam switch " ^ switch) ++
                   str "); the end of " ++ str log ++ str ":" ++ fnl () ++
                   str (tail_of_file log)) in
     if setup <> "" then

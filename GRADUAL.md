@@ -2000,6 +2000,15 @@ stand-ins do not include the `Mirage` module. No image is built or run.
 `dev/mirage-check.sh --no-image` runs this on the Sandbox examples and on a
 program that misuses an `io` result, with no solo5 and no Mirage switch.
 With the switch set and without `--no-image`, the image build is unchanged.
+
+`SOMA_MIRAGE_PREFIX=DIR` builds images without opam: DIR is the prefix of
+an installed switch with Mirage and solo5 (what `opam var prefix` prints),
+whose `bin` goes first on `PATH`. Nothing is fetched, so the project in
+`$SOMA_MIRAGE_DIR` must already be configured for the program, with its
+`duniverse`: build the same kind of program once with `SOMA_MIRAGE_SWITCH`
+and the same `SOMA_MIRAGE_DIR`. A project that would need configuring or
+new dependencies is an error that says so. This is how a builder with no
+network, such as a unikernel guest, makes images.
 Each stand-in is a subset of its library's real interface, with the same
 labels and optional arguments; `toplevel/somaMirage.ml` (`standins_mli`)
 names the library and file it comes from, and
