@@ -1,0 +1,2 @@
+Require Import Sandbox.
+main := print "hello from a unikernel built in a unikernel".

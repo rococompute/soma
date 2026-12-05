@@ -1,0 +1,153 @@
+#!/usr/bin/env python3
+"""Build a Soma unikernel application inside a Kykeon unikernel.
+
+The project's files go into a fresh guest with the builder overlay; the guest
+runs `soma build main.soma` with no network and no opam, and its workspace
+comes back through Kykeon's workspace protocol. Nothing of the project runs
+on the host: the host only stores files and boots the guest. The image and
+the build output are written to the output directory (default PROJECT/_soma).
+
+  scripts/build-app PROJECT [-o OUT] [--timeout S] [--command 'soma build main.soma']
+"""
+import argparse
+import os
+from pathlib import Path
+import secrets
+import shutil
+import socket
+import socketserver
+import stat
+import struct
+import subprocess
+import sys
+import threading
+
+root = Path(__file__).resolve().parents[1]
+kykeon = Path(os.environ.get("KYKEON", root.parent / "kykeon"))
+overlay = Path(os.environ.get("SOMA_BUILDER_OVERLAY", root / "_build/overlay"))
+gateway = os.environ.get("SOMA_BUILDER_GATEWAY", "192.168.105.1")
+skip = {".jj", ".git", ".soma-cache", "_soma"}
+
+
+def fields(payload):
+    count, = struct.unpack_from(">I", payload, 0)
+    offset, out = 4, []
+    for _ in range(count):
+        size, = struct.unpack_from(">I", payload, offset)
+        out.append(payload[offset + 4:offset + 4 + size])
+        offset += 4 + size
+    return out
+
+
+def encode(items):
+    return struct.pack(">I", len(items)) + b"".join(struct.pack(">I", len(i)) + i for i in items)
+
+
+def snapshot(project):
+    items = [b"workspace-v1"]
+    for path in sorted(project.rglob("*")):
+        rel = path.relative_to(project)
+        if rel.parts[0] in skip:
+            continue
+        mode = stat.S_IMODE(path.stat().st_mode)
+        kind, data = (b"directory", b"") if path.is_dir() else (b"file", path.read_bytes())
+        items += [str(rel).encode(), str(mode).encode(), kind, data]
+    return encode(items)
+
+
+def unpack(data, out):
+    items = fields(data)
+    assert items[0] == b"workspace-v1", items[:1]
+    written = []
+    for i in range(1, len(items), 4):
+        rel, mode, kind, contents = items[i:i + 4]
+        target = out / rel.decode()
+        if kind == b"directory":
+            target.mkdir(parents=True, exist_ok=True)
+        else:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(contents)
+            target.chmod(int(mode) & 0o777)
+            written.append(target)
+    return written
+
+
+def serve(project, token, received):
+    class Handler(socketserver.BaseRequestHandler):
+        def handle(self):
+            def read(n):
+                data = b""
+                while len(data) < n:
+                    chunk = self.request.recv(n - len(data))
+                    if not chunk:
+                        raise EOFError
+                    data += chunk
+                return data
+            size, = struct.unpack(">I", read(4))
+            request = fields(read(size))
+            if request[1:2] != [token.encode()]:
+                reply = [b"error", b"bad token"]
+            elif request[0] == b"fetch":
+                reply = [b"ok", snapshot(project)]
+            elif request[0] == b"checkpoint":
+                received.append(request[2])
+                reply = [b"ok", str(len(received)).encode()]
+            else:
+                reply = [b"error", b"unknown request"]
+            body = encode(reply)
+            self.request.sendall(struct.pack(">I", len(body)) + body)
+
+    server = socketserver.ThreadingTCPServer((gateway, 0), Handler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("project", type=Path)
+    parser.add_argument("-o", "--out", type=Path)
+    parser.add_argument("--timeout", type=int, default=900)
+    parser.add_argument("--command", default="soma build main.soma")
+    options = parser.parse_args()
+    project = options.project.resolve()
+    out = (options.out or project / "_soma").resolve()
+    if not (project / "main.soma").is_file() and options.command == "soma build main.soma":
+        sys.exit(f"{project}: no main.soma. A builder project is a Soma program whose main.soma requires Sandbox.")
+    if not (overlay / "opt/soma/bin/soma").exists():
+        sys.exit(f"{overlay}: no builder overlay. Run scripts/toolchain first.")
+    agent = kykeon / "scripts/agent.sh"
+    if not agent.exists():
+        sys.exit(f"{kykeon}: no Kykeon checkout (set KYKEON).")
+    token, received = secrets.token_hex(16), []
+    server = serve(project, token, received)
+    host, port = server.server_address
+    command = f"{options.command} > _soma-build.log 2>&1; status=$?; tail -40 _soma-build.log; exit $status"
+    argv = [str(agent), "sh", "--console", "screen", "--stdin-null", "--timeout", str(options.timeout),
+            "--rootfs-dir", str(overlay), "--workspace-backend", f"{host}:{port}", "--workspace-token", token,
+            "--", "-c", command]
+    env = dict(os.environ, KYKEON_JJ="0")
+    result = subprocess.run(argv, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                            errors="replace", timeout=options.timeout + 120)
+    server.shutdown()
+    log = result.stdout
+    screen = log[log.find("----- screen (final) -----"):] if "screen (final)" in log else log[-4000:]
+    print(screen.strip())
+    if not received:
+        sys.exit(f"build-app: the guest returned no workspace (launcher exit {result.returncode})")
+    if out.exists():
+        shutil.rmtree(out)
+    out.mkdir(parents=True)
+    staged = out / ".workspace"
+    unpack(received[-1], staged)
+    for name in ["_soma-build.log"] + [p.name for p in staged.glob("*.hvt")]:
+        if (staged / name).exists():
+            shutil.move(staged / name, out / name)
+    shutil.rmtree(staged)
+    images = sorted(out.glob("*.hvt"))
+    print(f"build-app: {out}: " + (", ".join(p.name for p in images) if images else "no image"))
+    sys.exit(0 if images and "exited with status 0" in log else 1)
+
+
+if __name__ == "__main__":
+    main()
