@@ -3289,3 +3289,71 @@ labels/defaults, generic bytes/functions and wider variant rows, synchronous
 faults, exact promises, Lwt context/cancellation, exact allocation and natural
 Weak lifetimes, including consumed-owner collection inside the target tail
 continuation, plus invalid signatures and literal hash invalidation.
+
+## Native iOS apps with Mobile
+
+`Require Import Mobile.` provides a finite-state SwiftUI target. A program
+defines its own model, actions, update function and view. Give
+`Mobile.make_app` a decidable equality on models, the list of models, the
+initial model, the update function (action first) and the view. Each view is
+an ordered column of `Label caption` and `Button caption action` controls.
+The compiler evaluates the checked view and the outgoing updates for each
+listed model. Missing initial or destination states are build errors. The
+SwiftUI app stores the current index in `@State`. The work and generated
+source grow with the declared screens and their controls. This first target
+supports UTF-8 captions and immediate button actions.
+
+The [counter](examples/example_files/mobile_counter/mobile_counter.soma)
+uses a [local extension](examples/example_files/mobile_counter/mobile_counter.ext)
+to write its screen as a Lisp-style expression. The expansion and an ordinary
+Soma list generate identical Swift. The extension uses Soma's standard reader
+and macro expansion. The full `#lang lisp` reader is a separate example.
+
+```sh
+soma build examples/example_files/mobile_counter/mobile_counter.soma
+soma ios examples/example_files/mobile_counter/mobile_counter.soma --output /tmp/Counter.app
+xcrun simctl install booted /tmp/Counter.app
+xcrun simctl launch booted org.soma.mobile-counter
+```
+
+The first command emits Swift beside the program. The second checks the
+program in a fresh build directory and uses Xcode's Swift compiler to
+package a native iOS 17+ simulator app for the Mac's architecture. It
+accepts `--bundle-id` for a custom app identity. Open or boot an iOS
+simulator before installing. Device distribution and signing are outside
+the simulator target. Run `dev/mobile-check.sh` to check deterministic
+source generation, macro expansion and rejected missing states.
+
+For runtime text, use [the text app](examples/example_files/mobile_text/mobile_text.soma).
+Its model is a Soma record containing UTF-8 strings. Its `edit` function
+takes the new field value and the old model and constructs the next model.
+`TextApp initial edit title fieldValue labelText` lowers that record to a
+Swift struct and the open reducer to a Swift function. SwiftUI binds the
+field to `fieldValue`, calls the reducer on edits, and recomputes the label.
+There is no model list. Supported expressions include function arguments,
+string literals, record construction and projections, string append, local
+bindings and transparent helpers using these operations. The first direct
+target covers one controlled field and one label. Unsupported operations
+produce a compiler diagnostic.
+
+```sh
+soma ios examples/example_files/mobile_text/mobile_text.soma --output /tmp/Text.app
+xcrun simctl install booted /tmp/Text.app
+xcrun simctl launch booted org.soma.mobile-text
+```
+
+The simulator smoke tests drive both installed applications through the
+accessibility interface. With the default bundle ID, a booted simulator,
+and XcodeGen installed, generate the test project in a temporary directory:
+
+```sh
+work=$(mktemp -d)
+cp -R dev/mobile-ui/. "$work"
+(cd "$work" && xcodegen generate && xcodebuild test -project MobileSmoke.xcodeproj \
+  -scheme MobileSmoke -destination "id=$SIMULATOR_UDID" -parallel-testing-enabled NO)
+```
+
+Set `SIMULATOR_UDID` to the booted device used for installation. The test
+checks zero, three increments, saturation at three and reset to zero. The
+text test enters a fresh random value, deletes its last character, types a
+replacement and checks both the field and the derived greeting.

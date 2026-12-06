@@ -1,0 +1,18 @@
+name: MobileSmoke
+targets:
+  MobileTests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: '17.0'
+    sources: [Tests]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.soma.MobileSmoke
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  MobileSmoke:
+    build:
+      targets:
+        MobileTests: [test]
+    test:
+      targets: [MobileTests]

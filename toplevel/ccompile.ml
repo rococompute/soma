@@ -224,6 +224,9 @@ let compile opts stm_options injections copts ~f_in ~f_out =
       let () = if mode = BuildVo && Filename.check_suffix long_f_dot_in ".soma" then
           SomaMirage.build ~state ~source:long_f_dot_in ~vo_file:long_f_dot_out
       in
+      let () = if mode = BuildVo && Filename.check_suffix long_f_dot_in ".soma" then
+          SomaMobile.build ~vo_file:long_f_dot_out
+      in
       (* Soma: a program whose main uses OCaml modules is built with them,
          by OCaml, next to the .vo *)
       let () = if mode = BuildVo && Filename.check_suffix long_f_dot_in ".soma" then

@@ -1,0 +1,10 @@
+Require Import Mobile.
+
+Record model := Model { prefix : string; draft : string; greeting : string }.
+
+message (salutation name : string) := String.append salutation name.
+
+edit (typed : string) (old : model) :=
+  Model (prefix old) typed (message (prefix old) typed).
+
+main := TextApp (Model "Hello, " "" "Enter your name") edit "Name" draft greeting.

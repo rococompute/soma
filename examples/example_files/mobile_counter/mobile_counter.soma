@@ -1,0 +1,11 @@
+Require Import Mobile.
+From Stdlib Require Import Arith.PeanoNat.
+
+Inductive action := Add | Reset.
+step (a : action) (n : nat) :=
+  match a with Add => Nat.min 3 (S n) | Reset => 0 end.
+
+view (n : nat) :=
+  (column (Label (to_string n)) (Button "Add one" Add) (Button "Reset" Reset)).
+
+main := Mobile.make_app Nat.eq_dec [0, 1, 2, 3] 0 step view.

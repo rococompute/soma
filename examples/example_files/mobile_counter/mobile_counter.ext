@@ -1,0 +1,3 @@
+(** A local Lisp-style column. Children are ordinary checked Mobile terms. *)
+Macro column controls :=
+  List.fold_right (fun c rest => App (Var "cons") [c, rest]) (Var "nil") controls.

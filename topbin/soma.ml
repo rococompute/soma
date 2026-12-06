@@ -50,6 +50,7 @@
 open Rocqshim
 
 let usage = {|Usage:
+  soma ios FILE.soma [--bundle-id ID] [--output FILE.app]   build a native SwiftUI simulator app
   soma <command> FILE [options]
 
 Commands:
@@ -1821,6 +1822,13 @@ let () =
        Printf.eprintf "soma test: %s %s: %s\n%!" call path (Unix.error_message e); exit 2)
   | ("build" | "compile" | "run" as command) :: rest when List.exists is_help (before_image_args rest) ->
     options_help command
+  | "ios" :: args ->
+    let opts, _ = parse_opts [] in
+    init opts [];
+    let helper = get_worker_path { package = "soma-runtime"; basename = "soma-ios" } in
+    let compiler = if Filename.is_relative Sys.executable_name then
+        Filename.concat (Sys.getcwd ()) Sys.executable_name else Sys.executable_name in
+    Unix.execvp "python3" (Array.of_list ("python3" :: helper :: compiler :: args))
   | "project" :: "assemble" :: args ->
     (try SomaArtifactUnits.run args with
      | SomaBuildPlan.Error s | Sys_error s -> Printf.eprintf "soma project assemble: %s\n%!" s; exit 2

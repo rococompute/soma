@@ -72,7 +72,7 @@
 (install
  (section libexec)
  (package soma-runtime)
- (files (somaInsert.exe as soma-insert)))
+ (files (somaInsert.exe as soma-insert) (soma-ios.py as soma-ios)))
 
 (executable
  (name rocqnative)
