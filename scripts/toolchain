@@ -17,8 +17,10 @@ if [ "$(cat _build/in/soma.rev 2>/dev/null)" != "$rev" ]; then
   echo "$rev" > _build/in/soma.rev
   container exec "$name" rm -rf /opt/soma-src 2>/dev/null || true
 fi
-rm -rf _build/in/fixtures && cp -R fixtures _build/in/fixtures
-cp toolchain/*.sh _build/in/
+# Update the shared folder in place: replacing a directory the running
+# container has mounted has hung its reads (cp spinning at 100% CPU).
+rsync -a --delete fixtures/ _build/in/fixtures/
+rsync -a toolchain/ _build/in/
 if ! container list --all | awk '{print $1}' | grep -qx "$name"; then
   container run -d --name "$name" --cpus "${JOBS:-8}" --memory 12G \
     -v "$PWD/_build/in:/in" -v "$PWD/_build:/out" debian:trixie-slim sleep infinity
