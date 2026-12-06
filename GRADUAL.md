@@ -3389,3 +3389,77 @@ replacement and checks both the field and the derived greeting.
 The feed test holds a loopback HTTP request open while editing the URL,
 checks that completion preserves the edit, renders two response rows,
 handles a 503 and checks model restoration after relaunch.
+
+### Private catalog backends and native capture
+
+The [catalog example](examples/example_files/mobile_catalog/mobile_catalog.soma)
+submits item text, photographs an item, records a voice note, and sends
+either media file as the raw body of a POST. The app keeps the temporary
+reference in its model so the user can decide when to upload it.
+
+| Widget | Result delivered to Soma |
+|---|---|
+| `Post title endpoint mime body success failure` | Sends the model-derived body as UTF-8 with the supplied Content-Type. |
+| `Upload title endpoint mime reference success failure` | Streams the referenced temporary file with URLSession's file upload API. |
+| `Photo title captured cancelled denied failure` | The system camera presents a live preview and still-photo controls. Acceptance returns a JPEG reference; cancellation, permission denial and other errors take distinct reducer paths. |
+| `RecordAudio start stop finished denied failure` | Start requests microphone permission and records AAC in an M4A container. Stop finalizes it and returns its reference. Denied access and interruption/error have separate reducers. |
+
+POST success receives the response body (decoded as UTF-8 with replacement)
+for a 2xx status, including an empty body for 204. HTTP errors include the
+status, and transport and missing-file errors go to failure. Each submitted
+POST has its own completion; response reducers receive the then-current
+model. Use `image/jpeg` and `audio/mp4` for the generated files. Capture
+references are opaque names in the app's temporary directory. The OS can
+reclaim a file even if its reference was persisted; capture again if the
+upload reports that it is missing.
+
+Put purpose strings in [the adjacent .ios.json](examples/example_files/mobile_catalog/mobile_catalog.ios.json).
+The packager translates `camera`, `microphone`, and `localNetwork` into
+the corresponding Info.plist usage descriptions. It checks capture purpose
+strings before packaging. The local network option also sets
+`NSAppTransportSecurity.NSAllowsLocalNetworking` for direct local endpoints.
+There is no Bonjour service browsing in this example.
+[Apple local-network privacy](https://developer.apple.com/documentation/bundleresources/information-property-list/nslocalnetworkusagedescription)
+and [local transport settings](https://developer.apple.com/documentation/bundleresources/information-property-list/nsapptransportsecurity/nsallowslocalnetworking).
+
+**Run the private backend.** On a Mac on the same trusted Wi-Fi network as
+the phone, run the following from the Soma checkout. Substitute the active
+Wi-Fi interface if it differs from en0. The server writes each accepted
+body to a new file in the specified directory. It has no authentication;
+keep this development endpoint on the trusted LAN.
+
+```sh
+python3 dev/mobile-catalog-server.py --bind "$(ipconfig getifaddr en0)" \
+  --port 8765 --directory /tmp/soma-catalog-items
+```
+
+Enter the printed `http://<Mac-LAN-IP>:8765/catalog` in **Backend URL**.
+Allow incoming connections on the Mac and local-network access on the
+phone when prompted. Enter an item name and tap **Submit item**. The app
+displays the server's 201 acknowledgment, and the server directory contains
+the uploaded UTF-8 bytes. **Send photo** and **Send audio** write .jpg and
+.m4a files. GET on the same endpoint lists saved items.
+
+**Run on an iPhone.** With Xcode and XcodeGen installed, generate the native
+device project in a new directory:
+
+```sh
+soma ios examples/example_files/mobile_catalog/mobile_catalog.soma \
+  --bundle-id com.example.mycatalog --device-project /tmp/MyCatalogPhone
+open /tmp/MyCatalogPhone/SomaMobile.xcodeproj
+```
+
+Choose your signing team and a connected iPhone in Xcode, then Run.
+The generated project includes the checked Swift and privacy declarations.
+The simulator target remains available through `--output /tmp/Catalog.app`.
+Simulator camera availability varies. A simulator can exercise the picker
+and cancellation; verify optical capture and spoken audio on an iPhone.
+
+With the backend running and a simulator booted, set `CATALOG_URL` to its
+reachable /catalog URL and `SIMULATOR_UDID` to the device identifier. Run
+`dev/mobile-catalog-check.sh` to check the POST results, camera cancellation
+or unavailability, denied camera and microphone access, and JPEG and M4A
+uploads. The file tests generate image pixels and silence; they do not
+acquire sensor input. The script resets the test app's two simulator
+privacy grants on exit. On a test iPhone, also check the live preview,
+take and accept a picture, and record then stop a note before sending it.

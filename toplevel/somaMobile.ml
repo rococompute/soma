@@ -213,6 +213,9 @@ let live_swift env main =
     | 1, [_; s] -> emit s
     | 2, [_] -> "nil"
     | _ -> error "expected an optional persistence key" in
+  let photo = ref false and audio = ref false and upload = ref false in
+  let result f = "{ input in store.set(" ^ call f [input; state] ^ ") }" in
+  let event f = "{ store.set(" ^ call f [state] ^ ") }" in
   let rec widget depth indent term =
     let pad = String.make indent ' ' in
     let nested children = String.concat "\n" (List.map (widget depth (indent+4)) children) in
@@ -229,7 +232,7 @@ let live_swift env main =
       Printf.sprintf "%sButton { store.set(%s) } label: { Text(verbatim: %s) }"
         pad (call change [state]) (emit title)
     | 4, [_; title; url; success; failure] ->
-      Printf.sprintf "%sButton { store.get(%s, success: { input, state in %s }, failure: { input, state in %s }) } label: { Text(verbatim: %s) }"
+      Printf.sprintf "%sButton { store.send(%s, success: { input, state in %s }, failure: { input, state in %s }) } label: { Text(verbatim: %s) }"
         pad (call url [state]) (call success [input; state]) (call failure [input; state]) (emit title)
     | (5 | 6 as tag), [_; xs] ->
       pad ^ (if tag=5 then "VStack" else "HStack") ^ " {\n" ^ nested (children xs) ^ "\n" ^ pad ^ "}"
@@ -238,9 +241,35 @@ let live_swift env main =
       let child = Constr.mkApp (render, [|item|]) in
       Printf.sprintf "%sForEach(Array((%s as [String]).enumerated()), id: \\.offset) { _, %s in\n%s\n%s}"
         pad (call items [state]) (emit item) (widget (depth+1) (indent+4) child) pad
+    | (8 | 9 as tag), [_; title; address; mime; body; success; failure] ->
+      let payload = if tag = 8 then "text" else (upload := true; "file") in
+      Printf.sprintf "%sButton { store.send(%s, payload: .%s(%s), mime: %s, success: { input, state in %s }, failure: { input, state in %s }) } label: { Text(verbatim: %s) }"
+        pad (call address [state]) payload (call body [state]) (call mime [state])
+        (call success [input; state]) (call failure [input; state]) (emit title)
+    | 10, [_; title; captured; cancelled; denied; failure] ->
+      photo := true;
+      Printf.sprintf "%sPhotoButton(title: %s, captured: %s, cancelled: %s, denied: %s, failure: %s)"
+        pad (emit title) (result captured) (event cancelled) (event denied) (result failure)
+    | 11, [_; start; stop; finished; denied; failure] ->
+      audio := true;
+      Printf.sprintf "%sAudioButtons(startTitle: %s, stopTitle: %s, finished: %s, denied: %s, failure: %s)"
+        pad (emit start) (emit stop) (result finished) (event denied) (result failure)
     | _ -> error "unsupported mobile widget" in
+  let view = widget 0 12 root in
+  let support = String.concat "\n" [
+    (if !photo || !audio then "import AVFoundation\nimport UIKit" else "");
+    (if !upload || !photo || !audio then SomaMobileMedia.files else "");
+    (if !photo then SomaMobileMedia.photo else "");
+    (if !audio then SomaMobileMedia.audio else "")] in
+  let file_case = if !upload then "case file(String)" else "" in
+  let send_file = if !upload then {|case .file(let reference):
+                    let file = try MediaFiles.resolve(reference)
+                    (data, response) = try await URLSession.shared.upload(for: httpRequest, fromFile: file)|} else "" in
   Printf.sprintf {|import Foundation
 import SwiftUI
+%s
+
+enum Payload { case text(String); %s }
 
 struct Model: Codable {
 %s
@@ -267,21 +296,39 @@ struct Model: Codable {
         state = next
     }
 
-    func get(_ address: String, success: @escaping (String, Model) -> Model,
+    func send(_ address: String, payload: Payload? = nil, mime: String? = nil, success: @escaping (String, Model) -> Model,
              failure: @escaping (String, Model) -> Model) {
-        request?.cancel()
+        if payload == nil { request?.cancel() }
         guard let url = URL(string: address), let scheme = url.scheme?.lowercased(),
               ["http", "https"].contains(scheme), url.host != nil else {
             set(failure("Invalid HTTP URL", state))
             return
         }
-        request = Task {
+        var httpRequest = URLRequest(url: url)
+        if let mime {
+            guard !mime.isEmpty, !mime.contains("\r"), !mime.contains("\n") else {
+                set(failure("Invalid content type", state)); return
+            }
+            httpRequest.httpMethod = "POST"
+            httpRequest.setValue(mime, forHTTPHeaderField: "Content-Type")
+        }
+        let task = Task {
             do {
-                let (data, response) = try await URLSession.shared.data(from: url)
+                let data: Data, response: URLResponse
+                switch payload {
+                case nil: (data, response) = try await URLSession.shared.data(for: httpRequest)
+                case .text(let text):
+                    (data, response) = try await URLSession.shared.upload(for: httpRequest, from: Data(text.utf8))
+                %s
+                }
                 try Task.checkCancellation()
                 guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
                 guard (200..<300).contains(http.statusCode) else {
                     set(failure("HTTP \(http.statusCode)", state))
+                    return
+                }
+                if payload != nil {
+                    set(success(String(decoding: data, as: UTF8.self), state))
                     return
                 }
                 guard let body = String(data: data, encoding: .utf8) else {
@@ -293,6 +340,7 @@ struct Model: Codable {
                 if !Task.isCancelled { set(failure(error.localizedDescription, state)) }
             }
         }
+        if payload == nil { request = task }
     }
 }
 
@@ -312,7 +360,7 @@ struct MobileScreen: View {
     @StateObject private var store = Store()
     var body: some Scene { WindowGroup { MobileScreen(store: store) } }
 }
-|} declarations key (emit initial) (widget 0 12 root)
+|} support file_case declarations key (emit initial) send_file view
 
 let build ~vo_file =
   let library = DirPath.make (List.rev_map Id.of_string ["Soma"; "Mobile"]) in

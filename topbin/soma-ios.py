@@ -2,11 +2,13 @@
 """Package a checked Mobile.app for the local iOS simulator."""
 import argparse
 import ctypes
+import json
 import os
 from pathlib import Path
 import platform
 import plistlib
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -29,11 +31,33 @@ def publish(staged, output, identifier):
         raise OSError(errno, os.strerror(errno), str(output))
 
 
+def privacy_settings(source, swift):
+    config = source.with_suffix(".ios.json")
+    settings = json.loads(config.read_text()) if config.exists() else {}
+    keys = {"localNetwork": "NSLocalNetworkUsageDescription",
+            "camera": "NSCameraUsageDescription", "microphone": "NSMicrophoneUsageDescription"}
+    if not isinstance(settings, dict) or settings.keys() - keys.keys():
+        raise ValueError(f"{config}: expected localNetwork, camera or microphone usage descriptions")
+    plist = {}
+    for key, description in settings.items():
+        if not isinstance(description, str) or not description.strip():
+            raise ValueError(f"{config}: {key} requires a nonempty description")
+        plist[keys[key]] = description
+    for key in ("camera", "microphone"):
+        if f"// soma-requires: {key}" in swift.splitlines() and key not in settings:
+            raise ValueError(f"{config}: supply a {key} usage description for this control")
+    if "localNetwork" in settings:
+        plist["NSAppTransportSecurity"] = {"NSAllowsLocalNetworking": True}
+    return plist
+
+
 def main():
     parser = argparse.ArgumentParser(prog="soma ios", description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("--bundle-id", help="reverse-DNS application identifier")
-    parser.add_argument("--output", type=Path, help="destination .app (default: beside source)")
+    destinations = parser.add_mutually_exclusive_group()
+    destinations.add_argument("--device-project", type=Path, help="create a new signable Xcode project directory (requires XcodeGen)")
+    destinations.add_argument("--output", type=Path, help="destination .app (default: beside source)")
     args = parser.parse_args(sys.argv[2:])
     compiler = sys.argv[1]
     source = args.source.resolve(strict=True)
@@ -46,7 +70,10 @@ def main():
     arch = platform.machine()
     if sys.platform != "darwin" or arch not in ("arm64", "x86_64"):
         parser.error("this target requires macOS with Xcode and an iOS Simulator SDK")
-    sdk = subprocess.check_output(["xcrun", "--sdk", "iphonesimulator", "--show-sdk-path"], text=True).strip()
+    if args.device_project:
+        output = args.device_project.absolute()
+        if output.exists():
+            parser.error("choose a new directory for the device project")
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".soma-ios-", dir=output.parent) as tmp:
         work = Path(tmp)
@@ -54,6 +81,24 @@ def main():
         swift = work / source.with_suffix(".swift").name
         if not swift.is_file():
             raise ValueError("define main as a Mobile.app, Mobile.text_app, or Mobile.live_app in the application source")
+        privacy = privacy_settings(source, swift.read_text())
+        if args.device_project:
+            project = work / "device"
+            app = project / "Sources"
+            app.mkdir(parents=True)
+            shutil.copyfile(swift, app / "App.swift")
+            props = dict(privacy, UILaunchScreen={})
+            target = dict(type="application", platform="iOS", deploymentTarget="17.0",
+                          sources=["Sources"], info=dict(path="Info.plist", properties=props),
+                          settings=dict(base=dict(PRODUCT_BUNDLE_IDENTIFIER=identifier,
+                                                  CODE_SIGN_STYLE="Automatic",
+                                                  MARKETING_VERSION="1.0", CURRENT_PROJECT_VERSION="1")))
+            (project / "project.json").write_text(json.dumps(dict(name="SomaMobile", targets={"SomaMobile": target})))
+            subprocess.run(["xcodegen", "generate", "--spec", "project.json"], cwd=project, check=True)
+            project.rename(output)
+            print(output / "SomaMobile.xcodeproj")
+            return
+        sdk = subprocess.check_output(["xcrun", "--sdk", "iphonesimulator", "--show-sdk-path"], text=True).strip()
         bundle = work / output.name
         bundle.mkdir()
         with (bundle / "Info.plist").open("wb") as f:
@@ -62,7 +107,8 @@ def main():
                                CFBundleVersion="1", CFBundleShortVersionString="1.0",
                                CFBundleSupportedPlatforms=["iPhoneSimulator"], UIDeviceFamily=[1, 2],
                                MinimumOSVersion="17.0", LSRequiresIPhoneOS=True,
-                               UILaunchScreen={}, SomaMobileTarget="simulator"), f)
+                               UILaunchScreen={}, SomaMobileTarget="simulator",
+                               **privacy), f)
         subprocess.run(["xcrun", "--sdk", "iphonesimulator", "swiftc", "-parse-as-library",
                         "-target", arch + "-apple-ios17.0-simulator", "-sdk", sdk,
                         "-O", str(swift), "-o", str(bundle / "SomaApp")], check=True)

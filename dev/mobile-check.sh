@@ -45,4 +45,9 @@ cp "$root/examples/example_files/mobile_feed/mobile_feed.soma" .
 "$soma" build mobile_feed.soma -o first/mobile_feed.vo
 "$soma" build mobile_feed.soma -o second/mobile_feed.vo
 cmp first/mobile_feed.swift second/mobile_feed.swift
+cp "$root/examples/example_files/mobile_catalog/mobile_catalog.soma" .
+"$soma" build mobile_catalog.soma -o first/mobile_catalog.vo
+"$soma" build mobile_catalog.soma -o second/mobile_catalog.vo
+cmp first/mobile_catalog.swift second/mobile_catalog.swift
+python3 "$root/dev/mobile-privacy-check.py" "$root" first/mobile_catalog.swift
 echo 'SwiftUI lowering checks passed'

@@ -51,7 +51,13 @@ Inductive widget (M : Type) :=
 | Get (title : string) (url : M -> string) (success failure : string -> M -> M)
 | Column (children : list (widget M))
 | Row (children : list (widget M))
-| Each (items : M -> list string) (render : string -> widget M).
+| Each (items : M -> list string) (render : string -> widget M)
+| Post (title : string) (address content_type body : M -> string) (success failure : string -> M -> M)
+| Upload (title : string) (address content_type file_ref : M -> string) (success failure : string -> M -> M)
+| Photo (title : string) (captured : string -> M -> M) (cancelled denied : M -> M)
+        (failure : string -> M -> M)
+| RecordAudio (start_title stop_title : string) (finished : string -> M -> M)
+              (denied : M -> M) (failure : string -> M -> M).
 Arguments Readout {M} _.
 Arguments Entry {M} _ _ _.
 Arguments Press {M} _ _.
@@ -59,6 +65,11 @@ Arguments Get {M} _ _ _ _.
 Arguments Column {M} _.
 Arguments Row {M} _.
 Arguments Each {M} _ _.
+Arguments Post {M} _ _ _ _ _ _.
+Arguments Upload {M} _ _ _ _ _ _.
+Arguments Photo {M} _ _ _ _ _.
+Arguments RecordAudio {M} _ _ _ _ _.
+
 
 Record live_app (M : Type) := LiveApp {
   live_initial : M;

@@ -1,0 +1,19 @@
+Require Import Mobile.
+
+Record model := Model { endpoint : string; item : string; photo : string; clip : string; notice : string }.
+catalog_url (s : string) (m : model) := Model s (item m) (photo m) (clip m) "".
+catalog_item (s : string) (m : model) := Model (endpoint m) s (photo m) (clip m) "".
+status (s : string) (m : model) := Model (endpoint m) (item m) (photo m) (clip m) s.
+accepted (s : string) (m : model) := status (String.append "Accepted: " s) m.
+failed (s : string) (m : model) := status (String.append "Failed: " s) m.
+taken (ref : string) (m : model) := Model (endpoint m) (item m) ref (clip m) "Photo ready".
+recorded (ref : string) (m : model) := Model (endpoint m) (item m) (photo m) ref "Audio ready".
+
+camera := Photo "Photograph" taken (status "Photo cancelled") (status "Camera denied") failed.
+microphone := RecordAudio "Record" "Stop" recorded (status "Microphone denied") failed.
+main := LiveApp (Model "" "" "" "" "") (Some "catalog.v1")
+  (Column [Entry "Backend URL" endpoint catalog_url, Entry "Item" item catalog_item,
+           Post "Submit item" endpoint (fun _ => "text/plain; charset=utf-8") item accepted failed,
+           camera, Upload "Send photo" endpoint (fun _ => "image/jpeg") photo accepted failed,
+           microphone, Upload "Send audio" endpoint (fun _ => "audio/mp4") clip accepted failed,
+           Readout notice]).
