@@ -16,7 +16,8 @@ program, and nothing that links an ordinary executable.
 ## Build an application
 
 ```sh
-scripts/build-app path/to/app          # image and build log in path/to/app/_soma
+scripts/build-app fixtures/hello
+solo5-hvt --mem=256 -- fixtures/hello/_soma/main.hvt
 ```
 
 `build-app` boots a fresh Kykeon shell guest with the builder overlay,
@@ -24,6 +25,16 @@ copies the project's files in through Kykeon's workspace protocol, runs
 `soma build main.soma`, and takes the workspace back. It prints the end of
 the build log and exits 0 when an image came back. `--command` runs another
 command in the guest instead (for example `soma check web/server.soma`).
+The hello image prints `hello from a unikernel built in a unikernel` and exits
+with status 0. The same build command accepts a project directory such as
+`fixtures/counter_server`. To boot that image with its network device, use
+`solo5-vmnet -- solo5-hvt --mem=256 -- fixtures/counter_server/_soma/main.hvt`.
+
+The verified launcher is the sibling Kykeon checkout with `KYKEON_IMAGE`
+pointing to a shell-hashbang build of `unikernel/dist/agent.hvt`. The
+unpacked overlay occupies about 1.4 GiB. Allow about 3 GiB of temporary
+space for Kykeon to stage and archive it, or set `TMPDIR` to a volume with
+that capacity.
 
 ## Make the overlay
 
@@ -44,6 +55,10 @@ trixie arm64), kept as `soma-builder-tc` between runs:
    builds it again the way the guest will: `SOMA_MIRAGE_PREFIX`, no opam.
 3. `package.sh` stages the switch, the configured projects, Soma and the
    Debian programs and libraries they run, at the container's paths.
+   It exports Dune's release-mode compile and link commands for each fixture
+   kind. The guest runs those commands on the OCaml generated from the supplied
+   Soma source. This avoids starting Dune's Unix-domain RPC listener in
+   Kykeon. The overlay excludes prepared application images and final executables.
 
 ## What can block you
 
@@ -53,7 +68,7 @@ trixie arm64), kept as `soma-builder-tc` between runs:
   already be configured. Add a fixture of that kind and rerun
   `scripts/toolchain`.
 - **Kykeon without `#!` scripts.** Solo5's toolchain and the guest's `soma`
-  are shell scripts. Use a Kykeon with the `shell-hashbang` change
-  (`KYKEON=...`).
+  are shell scripts. Build the Kykeon guest from local `main` at commit
+  `61ae727` or later. Set `KYKEON_IMAGE` to select that built image.
 - **Workspace limits.** Kykeon's workspace protocol carries files of at
   most 8 MiB and 48 MiB in all.

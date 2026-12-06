@@ -13,13 +13,13 @@ import argparse
 import os
 from pathlib import Path
 import secrets
-import shutil
 import socket
 import socketserver
 import stat
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 
 root = Path(__file__).resolve().parents[1]
@@ -47,7 +47,7 @@ def snapshot(project):
     items = [b"workspace-v1"]
     for path in sorted(project.rglob("*")):
         rel = path.relative_to(project)
-        if rel.parts[0] in skip:
+        if rel.parts[0] in skip or (len(rel.parts) == 1 and rel.suffix == ".hvt"):
             continue
         mode = stat.S_IMODE(path.stat().st_mode)
         kind, data = (b"directory", b"") if path.is_dir() else (b"file", path.read_bytes())
@@ -55,21 +55,18 @@ def snapshot(project):
     return encode(items)
 
 
-def unpack(data, out):
+def build_outputs(data):
     items = fields(data)
-    assert items[0] == b"workspace-v1", items[:1]
-    written = []
+    if not items or items[0] != b"workspace-v1" or (len(items) - 1) % 4:
+        raise ValueError("invalid workspace checkpoint")
+    outputs = {}
     for i in range(1, len(items), 4):
-        rel, mode, kind, contents = items[i:i + 4]
-        target = out / rel.decode()
-        if kind == b"directory":
-            target.mkdir(parents=True, exist_ok=True)
-        else:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(contents)
-            target.chmod(int(mode) & 0o777)
-            written.append(target)
-    return written
+        rel, _, kind, contents = items[i:i + 4]
+        if kind != b"file" or b"/" in rel or b"\x00" in rel:
+            continue
+        if rel == b"_soma-build.log" or rel.endswith(b".hvt"):
+            outputs[os.fsdecode(rel)] = contents
+    return outputs
 
 
 def serve(project, token, received):
@@ -127,26 +124,34 @@ def main():
             "--rootfs-dir", str(overlay), "--workspace-backend", f"{host}:{port}", "--workspace-token", token,
             "--", "-c", command]
     env = dict(os.environ, KYKEON_JJ="0")
-    result = subprocess.run(argv, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                            errors="replace", timeout=options.timeout + 120)
-    server.shutdown()
+    try:
+        with tempfile.TemporaryDirectory(prefix="soma-builder-") as run_dir:
+            argv[2:2] = ["--run-dir", run_dir]
+            result = subprocess.run(argv, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                    text=True, errors="replace", timeout=options.timeout + 120)
+    finally:
+        server.shutdown()
+        server.server_close()
     log = result.stdout
     screen = log[log.find("----- screen (final) -----"):] if "screen (final)" in log else log[-4000:]
     print(screen.strip())
     if not received:
         sys.exit(f"build-app: the guest returned no workspace (launcher exit {result.returncode})")
-    if out.exists():
-        shutil.rmtree(out)
-    out.mkdir(parents=True)
-    staged = out / ".workspace"
-    unpack(received[-1], staged)
-    for name in ["_soma-build.log"] + [p.name for p in staged.glob("*.hvt")]:
-        if (staged / name).exists():
-            shutil.move(staged / name, out / name)
-    shutil.rmtree(staged)
-    images = sorted(out.glob("*.hvt"))
-    print(f"build-app: {out}: " + (", ".join(p.name for p in images) if images else "no image"))
-    sys.exit(0 if images and "exited with status 0" in log else 1)
+    outputs = build_outputs(received[-1])
+    success = result.returncode == 0 and "agent exited with status 0 " in log
+    images = [name for name in outputs if name.endswith(".hvt")]
+    out.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=out) as temp:
+        for name, data in outputs.items():
+            if name.endswith(".hvt") and not success:
+                continue
+            staged = Path(temp) / name
+            staged.write_bytes(data)
+            if name.endswith(".hvt"):
+                staged.chmod(0o755)
+            staged.replace(out / name)
+    print(f"build-app: {out}: " + (", ".join(sorted(images)) if success and images else "no image"))
+    sys.exit(0 if success and (options.command != "soma build main.soma" or "main.hvt" in images) else 1)
 
 
 if __name__ == "__main__":

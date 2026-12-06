@@ -9,7 +9,8 @@
 set -euo pipefail
 export OPAMROOT=/opt/opam
 out=/out/overlay
-rm -rf "$out" && mkdir -p "$out"
+rm -rf "$out"
+mkdir -p "$out"
 prefix=$(opam var --switch=mirage prefix)
 soma_lib=$(opam var --switch=soma lib)
 
@@ -21,9 +22,21 @@ printf '== image switch %s\n' "$prefix"
 copy "$prefix"
 rm -rf "$out$prefix"/{doc,man,share/doc,.opam-switch/sources,.opam-switch/backup,.opam-switch/build}
 
+# The guest uses a fixed switch prefix. Avoid the wrapper's realpath/xargs
+# pipeline during assembly and linking.
+for wrapper in "$out$prefix"/bin/*-solo5-none-static-{cc,ld,objcopy}; do
+  sed -i "s@\$(realpath \$0 | xargs dirname)/\.\.@$prefix@g" "$wrapper"
+done
+
 printf '== configured projects\n'
 copy /opt/soma-mirage
 rm -f "$out"/opt/soma-mirage/*/build.log
+for configured in /opt/soma-mirage/*/dune-project; do
+  project=${configured%/dune-project}
+  PATH="$prefix/bin:$PATH" python3 /in/guest-build.py "$project" "$out$project"
+done
+# Ship compiled dependencies, but require the guest to link the final program.
+find "$out/opt/soma-mirage" -type f \( -name '*.hvt' -o -path '*/_build/solo5/main.exe' \) -delete
 
 printf '== soma\n'
 src=/opt/soma-src/_build/install/default
@@ -34,14 +47,19 @@ for from in "$(/usr/bin/ocamlc -where)" "$soma_lib" "$src/lib"; do
     \( -name META -o -name 'META.*' -o -name '*.cmxs' -o -name '*.vo' -o -name rocqworker \) \
     ! -path './soma-core/*' -exec cp -L --parents -t "$out/opt/soma/lib" {} +)
 done
+test -f "$out/opt/soma/lib/soma-runtime/plugins/ltac/ltac_plugin.cmxs"
+test -f "$out/opt/soma/lib/coq/theories/Init/Prelude.vo"
 printf '%s\n' 'path="/opt/soma/lib"' 'destdir="/opt/soma/lib"' > "$out/opt/soma/lib/findlib.conf"
 
 printf '== Debian programs\n'
-programs="/usr/bin/make /bin/bash /usr/bin/gcc /usr/bin/cc /usr/bin/as /usr/bin/ld /usr/bin/ld.bfd \
+programs="/usr/bin/make /bin/sh /bin/bash /usr/bin/gcc /usr/bin/cc /usr/bin/as /usr/bin/ld /usr/bin/ld.bfd \
   /usr/bin/ar /usr/bin/ranlib /usr/bin/objcopy /usr/bin/nm /usr/bin/strip /usr/bin/readelf \
   /usr/bin/cp /usr/bin/mv /usr/bin/rm /usr/bin/mkdir /usr/bin/cat /usr/bin/sed /usr/bin/env \
   /usr/bin/uname /usr/bin/tr /usr/bin/dirname /usr/bin/basename"
-for p in $programs; do [ -e "$p" ] && copy "$(readlink -f "$p")" && [ -L "$p" ] && copy "$p" || true; done
+# Debian merges /bin and /lib into /usr; the guest has separate trees.
+# Install the requested runtime pathname even when an ancestor is a symlink.
+copy_runtime() { install -D -p -m "$(stat -Lc %a "$1")" "$(readlink -f "$1")" "$out$1"; }
+for p in $programs; do copy_runtime "$p"; done
 # gcc's own programs, specs, crt objects, headers and libgcc
 copy /usr/lib/gcc /usr/libexec/gcc 2>/dev/null || copy /usr/lib/gcc
 copy /usr/include /usr/lib/aarch64-linux-gnu/crt1.o /usr/lib/aarch64-linux-gnu/crti.o \
@@ -52,11 +70,11 @@ for p in $gcc_triple_bin; do copy "$p" "$(readlink -f "$p")"; done
 printf '== shared libraries\n'
 find "$out" -type f -perm -u+x -print0 | while IFS= read -r -d '' f; do
   head -c4 "$f" | grep -q ELF || continue
-  ldd "$f" 2>/dev/null | awk '/=> \// {print $3} /^\t\/lib/ {print $1}'
+  { ldd "$f" 2>/dev/null || true; } | awk '/=> \// {print $3} /^\t\/lib/ {print $1}'
 done | sort -u | while read -r lib; do
-  copy "$lib" "$(readlink -f "$lib")"
+  copy_runtime "$lib"
 done
-copy /lib/ld-linux-aarch64.so.1 "$(readlink -f /lib/ld-linux-aarch64.so.1)"
+copy_runtime /lib/ld-linux-aarch64.so.1
 
 printf '== guest entry\n'
 mkdir -p "$out/usr/bin"

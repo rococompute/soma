@@ -9,17 +9,17 @@
 set -eu
 cd "$(dirname "$0")/.."
 src=${SOMA_SOURCE:-../soma}
-name=soma-builder-tc
+name=${SOMA_BUILDER_CONTAINER:-soma-builder-tc}
 mkdir -p _build/in
 rev=$(git -C "$src" rev-parse HEAD)
 if [ "$(cat _build/in/soma.rev 2>/dev/null)" != "$rev" ]; then
-  git -C "$src" archive "$rev" > _build/in/soma.tar
+  git -C "$src" archive "$rev" > _build/in/soma.tar.tmp
+  mv _build/in/soma.tar.tmp _build/in/soma.tar
   echo "$rev" > _build/in/soma.rev
-  container exec "$name" rm -rf /opt/soma-src 2>/dev/null || true
 fi
 # Update the shared folder in place: replacing a directory the running
 # container has mounted has hung its reads (cp spinning at 100% CPU).
-rsync -a --delete fixtures/ _build/in/fixtures/
+rsync -a --delete --exclude '_soma/' fixtures/ _build/in/fixtures/
 rsync -a toolchain/ _build/in/
 if ! container list --all | awk '{print $1}' | grep -qx "$name"; then
   container run -d --name "$name" --cpus "${JOBS:-8}" --memory 12G \

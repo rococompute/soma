@@ -13,7 +13,7 @@ step() { printf '\n== %s\n' "$*"; }
 if [ ! -f /opt/.apt-done ] || ! dpkg -s libseccomp-dev >/dev/null 2>&1; then
   step "Debian packages"
   apt-get update -qq
-  apt-get install -y -qq opam ocaml ocaml-findlib libfindlib-ocaml-dev git gcc g++ make \
+  apt-get install -y -qq opam ocaml ocaml-findlib libfindlib-ocaml-dev git gcc g++ make python3 \
     libc6-dev libgmp-dev pkg-config m4 ca-certificates rsync patch bzip2 unzip curl xz-utils \
     libseccomp-dev linux-libc-dev
   touch /opt/.apt-done
@@ -22,7 +22,9 @@ fi
 [ -d "$OPAMROOT" ] || { step "opam root"; opam init --bare --disable-sandboxing -n; }
 
 # Soma, built the way mini-soma-agent's guest checker is: Debian's OCaml.
-if [ ! -x /opt/soma-src/_build/install/default/bin/soma ]; then
+rev=$(cat /in/soma.rev)
+if [ ! -x /opt/soma-src/_build/install/default/bin/soma ] ||
+   [ "$(cat /opt/.soma-built-rev 2>/dev/null)" != "$rev" ]; then
   step "Soma from /in/soma.tar"
   opam switch list --short | grep -qx soma || opam switch create soma ocaml-system
   eval "$(opam env --switch=soma --set-switch)"
@@ -32,6 +34,7 @@ if [ ! -x /opt/soma-src/_build/install/default/bin/soma ]; then
   export OCAMLPATH="$(opam var lib)"
   make dunestrap
   dune build --profile release -j "$OPAMJOBS" soma-runtime.install soma-core.install
+  printf '%s\n' "$rev" > /opt/.soma-built-rev
   cd /
 fi
 
