@@ -1,48 +1,6 @@
-(* Native SwiftUI backends for Soma.Mobile applications. *)
+module Option = Stdlib.Option
 open Names
-
-let error message = CErrors.user_err Pp.(str ("Mobile: " ^ message))
-
-let constructor term =
-  let head, args = Constr.decompose_app_list term in
-  match Constr.kind head with
-  | Constr.Construct ((_, index), _) -> index, args
-  | _ -> error "main must compute to a closed mobile application"
-
-let rec list decode term =
-  match constructor term with
-  | 1, [_] -> []
-  | 2, [_; head; tail] -> decode head :: list decode tail
-  | _ -> error "expected a list"
-
-let rec nat term = match constructor term with
-  | 1, [] -> 0
-  | 2, [n] -> 1 + nat n
-  | _ -> error "expected a state index"
-
-let index term = match constructor term with
-  | 1, [_; n] -> nat n
-  | 2, [_] -> error "the model list omits an initial or reachable button state"
-  | _ -> error "expected an optional state index"
-
-let byte term = match constructor term with
-  | 1, bits when List.length bits = 8 ->
-    List.fold_right (fun bit value -> 2 * value + (if fst (constructor bit) = 1 then 1 else 0)) bits 0
-  | _ -> error "expected an eight-bit character"
-
-let caption term =
-  let buf = Buffer.create 32 in
-  let rec add t = match constructor t with
-    | 1, [] -> ()
-    | 2, [c; rest] -> Buffer.add_char buf (Char.chr (byte c)); add rest
-    | _ -> error "expected a closed string" in
-  add term;
-  let s = Buffer.contents buf in
-  if not (String.is_valid_utf_8 s) then error "captions must contain valid UTF-8";
-  (* Only decimal byte literals enter Swift source, including for quotes,
-     interpolation, newlines and non-ASCII captions. *)
-  let bytes = List.init (String.length s) (fun i -> string_of_int (Char.code s.[i])) in
-  "String(decoding: [" ^ String.concat ", " bytes ^ "], as: UTF8.self)"
+open SomaMobileTerms
 
 let control count term = match constructor term with
   | 1, [_; title] -> ".label(" ^ caption title ^ ")"
@@ -96,83 +54,16 @@ struct MobileScreen: View {
 |} first (String.concat ",\n" (List.map row screens))
   | _ -> error "expected a Mobile.app"
 
-(* Lower an open term by beta-reducing transparent helpers. Keep the
-   runtime input and state as variables, and recognize string operations
-   before unfolding their recursive Gallina definitions. *)
-let model_backend env model =
-  let is_ind gr i = GlobRef.CanOrd.equal gr (GlobRef.IndRef i) in
-  let string_ref = Rocqlib.lib_ref "core.string.type" in
-  let append_ref = Nametab.global (Libnames.qualid_of_string "Stdlib.Strings.String.append") in
-  let model_ind = match Constr.kind (Reduction.whd_all env model) with
-    | Constr.Ind (i, _) when Structures.Structure.mem env i -> i
-    | _ -> error "mobile model must be a record" in
-  let block, packet = Inductive.lookup_mind_specif env model_ind in
-  let fields, _ = packet.Declarations.mind_nf_lc.(0) in
-  let list_ref = Rocqlib.lib_ref "core.list.type" in
-  let is_string ty = match Constr.kind (Reduction.whd_all env ty) with
-    | Constr.Ind (i, _) -> is_ind string_ref i | _ -> false in
-  let field_type decl = match decl with
-    | Context.Rel.Declaration.LocalAssum (_, ty) ->
-      let head, args = Constr.decompose_app_list (Reduction.whd_all env ty) in
-      (match Constr.kind head, args with
-       | Constr.Ind (i, _), [item] when is_ind list_ref i && is_string item -> "[String]"
-       | _ when is_string ty -> "String"
-       | _ -> error "mobile model fields must be strings or lists of strings")
-    | _ -> error "mobile model fields must be stored values" in
-  if block.Declarations.mind_nparams <> 0 then error "expected a non-parameterized mobile model";
-  let types = List.map field_type (List.rev fields) in
-  let names = List.rev fields |> List.mapi (fun i decl ->
-    match Context.Rel.Declaration.get_name decl with
-    | Name id ->
-      let name = Id.to_string id in
-      if String.for_all (function 'a'..'z' | 'A'..'Z' | '0'..'9' | '_' -> true | _ -> false) name
-      then "soma_" ^ name else Printf.sprintf "field%d" i
-    | Anonymous -> Printf.sprintf "field%d" i) |> Array.of_list in
-  let field i = names.(i) in
-  let projections = Structures.Structure.find_projections env model_ind in
-  let belongs_to_model c = List.exists (function
-    | Some p -> Constant.CanOrd.equal c p | None -> false) projections in
-  let unsupported () = error "unsupported runtime expression in mobile model" in
-  let rec emit term =
-    let head, args = Constr.decompose_app_list term in
-    let apply body rest = emit (Constr.mkApp (body, Array.of_list rest)) in
-    match Constr.kind head, args with
-    | Constr.Rel 1, [] -> "state"
-    | Constr.Rel 2, [] -> "input"
-    | Constr.Rel n, [] when n >= 3 -> "item" ^ string_of_int (n - 2)
-    | Constr.Construct ((i, 1), _), [_] when is_ind list_ref i -> "[]"
-    | Constr.Construct ((i, 2), _), [_; x; xs] when is_ind list_ref i ->
-      "([" ^ emit x ^ "] + " ^ emit xs ^ ")"
-    | Constr.Lambda (_, _, body), arg :: rest -> apply (Vars.subst1 arg body) rest
-    | Constr.LetIn (_, v, _, body), rest -> apply (Vars.subst1 v body) rest
-    | Constr.Cast (v, _, _), rest -> apply v rest
-    | Constr.Construct ((i, _), _), _ when is_ind string_ref i -> caption term
-    | Constr.Construct ((i, 1), _), _ when is_ind (GlobRef.IndRef model_ind) i ->
-      let args = List.mapi (fun i v -> field i ^ ": " ^ emit v) args in
-      "Model(" ^ String.concat ", " args ^ ")"
-    | Constr.Const (c, _), [a;b] when GlobRef.CanOrd.equal append_ref (GlobRef.ConstRef c) ->
-      "(" ^ emit a ^ " + " ^ emit b ^ ")"
-    | Constr.Proj (p, _, record), [] when is_ind (GlobRef.IndRef model_ind) (Projection.inductive p) -> emit record ^ "." ^ field (Projection.arg p)
-    | Constr.Const (c, _), [record] when belongs_to_model c ->
-      emit record ^ "." ^ field (Structures.Structure.projection_number env c)
-    | Constr.Const cu, rest ->
-      (match Environ.constant_value_in env cu with
-       | body -> apply body rest
-       | exception Environ.NotEvaluableConst _ -> unsupported ())
-    | _ -> unsupported () in
-  let call fn args = emit (Constr.mkApp (fn, Array.of_list args)) in
-  let declarations = List.mapi (fun i ty -> "    let " ^ field i ^ ": " ^ ty) types in
-  String.concat "\n" declarations, emit, call
-
 let text_swift env main =
   let model, initial, update, title, value, label =
     match constructor (Reduction.whd_all env main) with
     | 1, [m; i; u; t; v; l] -> m, i, u, t, v, l
     | _ -> error "expected a closed TextApp declaration" in
-  let declarations, emit, call = model_backend env model in
+  let declarations, emit, call, nested_types = model_backend env model in
   let state = Constr.mkRel 1 and input = Constr.mkRel 2 in
   Printf.sprintf {|import SwiftUI
 
+%s
 struct Model {
 %s
 }
@@ -199,15 +90,17 @@ struct MobileScreen: View {
 @main struct SomaApp: App {
     var body: some Scene { WindowGroup { MobileScreen() } }
 }
-|} declarations
+|} (nested_types ()) declarations
     (call update [input; state]) (emit initial) (emit title) (call value [state]) (call label [state])
 
-let live_swift env main =
+exception Extended_widget
+
+let live_swift ?portable env main =
   let whd = Reduction.whd_all env in
   let model, initial, key, root = match constructor (whd main) with
     | 1, [m; i; k; r] -> m, i, k, r
     | _ -> error "expected a closed LiveApp declaration" in
-  let declarations, emit, call = model_backend env model in
+  let declarations, emit, call, nested_types = model_backend env model in
   let state = Constr.mkRel 1 and input = Constr.mkRel 2 in
   let key = match constructor (whd key) with
     | 1, [_; s] -> emit s
@@ -254,24 +147,35 @@ let live_swift env main =
       audio := true;
       Printf.sprintf "%sAudioButtons(startTitle: %s, stopTitle: %s, finished: %s, denied: %s, failure: %s)"
         pad (emit start) (emit stop) (result finished) (event denied) (result failure)
-    | _ -> error "unsupported mobile widget" in
-  let view = widget 0 12 root in
+    | _ -> raise Extended_widget in
+  let view,fonts,preview = match portable with
+    | None -> widget 0 12 root,[],false
+    | Some (ui : SomaMobilePortable.output) ->
+      photo := ui.photo; audio := ui.audio; upload := ui.uploads;
+      ui.view, ui.fonts, ui.previews in
+  let records = match portable with Some ui -> ui.records | None -> nested_types () in
+  let register_fonts = match fonts with [] -> "" | _ ->
+    "func registerSomaFonts() {\n" ^ String.concat "\n" (List.map (fun (_,data,_) ->
+      "if let bytes = Data(base64Encoded: \"" ^ data ^ "\"), let provider = CGDataProvider(data: bytes as CFData), let font = CGFont(provider) { CTFontManagerRegisterGraphicsFont(font, nil) }") fonts) ^ "\n}" in
+  let font_init = if fonts=[] then "" else "init() { registerSomaFonts() }" in
   let support = String.concat "\n" [
+    register_fonts; SomaMobileViews.common; (if preview then SomaMobileViews.preview else "");
     (if !photo || !audio then "import AVFoundation\nimport UIKit" else "");
-    (if !upload || !photo || !audio then SomaMobileMedia.files else "");
+    (if !upload || !photo || !audio || preview then SomaMobileMedia.files else "");
     (if !photo then SomaMobileMedia.photo else "");
     (if !audio then SomaMobileMedia.audio else "")] in
   let file_case = if !upload then "case file(String)" else "" in
   let send_file = if !upload then {|case .file(let reference):
                     let file = try MediaFiles.resolve(reference)
-                    (data, response) = try await URLSession.shared.upload(for: httpRequest, fromFile: file)|} else "" in
+                    (data, response) = try await URLSession.shared.upload(for: httpRequest, fromFile: file, delegate: progress)|} else "" in
   Printf.sprintf {|import Foundation
 import SwiftUI
 %s
 
 enum Payload { case text(String); %s }
 
-struct Model: Codable {
+%s
+struct Model: Codable, Hashable {
 %s
 }
 
@@ -279,6 +183,17 @@ struct Model: Codable {
     @Published private(set) var state: Model
     private let key: String? = %s
     private var request: Task<Void, Never>?
+
+    @Published private(set) var status: [String: String] = [:]
+    private var operations: [String: Task<Void, Never>] = [:]
+    private var generations: [String: UUID] = [:]
+    func report(_ operation: String, _ value: String) { status[operation] = value }
+    func busy(_ operation: String) -> Bool { operations[operation] != nil }
+    func cancel(_ operation: String) {
+        operations.removeValue(forKey: operation)?.cancel()
+        generations.removeValue(forKey: operation)
+        report(operation, "Cancelled")
+    }
 
     init() {
         if let key, let data = UserDefaults.standard.data(forKey: "soma.mobile." + key),
@@ -296,51 +211,75 @@ struct Model: Codable {
         state = next
     }
 
-    func send(_ address: String, payload: Payload? = nil, mime: String? = nil, success: @escaping (String, Model) -> Model,
+    func send(_ address: String, payload: Payload? = nil, mime: String? = nil, operation: String? = nil, success: @escaping (String, Model) -> Model,
              failure: @escaping (String, Model) -> Model) {
-        if payload == nil { request?.cancel() }
+        if let operation, busy(operation) { return }
+        if operation == nil && payload == nil { request?.cancel() }
+        func fail(_ message: String) {
+            if let operation { report(operation, "Failed") }
+            set(failure(message, state))
+        }
         guard let url = URL(string: address), let scheme = url.scheme?.lowercased(),
               ["http", "https"].contains(scheme), url.host != nil else {
-            set(failure("Invalid HTTP URL", state))
+            fail("Invalid HTTP URL")
             return
         }
         var httpRequest = URLRequest(url: url)
         if let mime {
             guard !mime.isEmpty, !mime.contains("\r"), !mime.contains("\n") else {
-                set(failure("Invalid content type", state)); return
+                fail("Invalid content type"); return
             }
             httpRequest.httpMethod = "POST"
             httpRequest.setValue(mime, forHTTPHeaderField: "Content-Type")
         }
+        let generation = UUID()
+        if let operation {
+            generations[operation] = generation
+            report(operation, payload == nil ? "Loading" : "Uploading")
+        }
+        let progress = UploadProgress { [weak self] percent in
+            Task { @MainActor in
+                if let self, let operation, self.generations[operation] == generation {
+                    self.report(operation, "Uploading " + String(percent) + "%%")
+                }
+            }
+        }
         let task = Task {
+            defer {
+                if let operation, generations[operation] == generation {
+                    generations[operation] = nil
+                    operations[operation] = nil
+                }
+            }
             do {
                 let data: Data, response: URLResponse
                 switch payload {
                 case nil: (data, response) = try await URLSession.shared.data(for: httpRequest)
                 case .text(let text):
-                    (data, response) = try await URLSession.shared.upload(for: httpRequest, from: Data(text.utf8))
+                    (data, response) = try await URLSession.shared.upload(for: httpRequest, from: Data(text.utf8), delegate: progress)
                 %s
                 }
                 try Task.checkCancellation()
                 guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
                 guard (200..<300).contains(http.statusCode) else {
-                    set(failure("HTTP \(http.statusCode)", state))
+                    fail("HTTP \(http.statusCode)")
                     return
                 }
+                if let operation { report(operation, "Completed") }
                 if payload != nil {
                     set(success(String(decoding: data, as: UTF8.self), state))
                     return
                 }
                 guard let body = String(data: data, encoding: .utf8) else {
-                    set(failure("Invalid UTF-8 response", state))
+                    fail("Invalid UTF-8 response")
                     return
                 }
                 set(success(body, state))
             } catch {
-                if !Task.isCancelled { set(failure(error.localizedDescription, state)) }
+                if !Task.isCancelled { fail(error.localizedDescription) }
             }
         }
-        if payload == nil { request = task }
+        if let operation { operations[operation] = task } else if payload == nil { request = task }
     }
 }
 
@@ -358,11 +297,12 @@ struct MobileScreen: View {
 
 @main struct SomaApp: App {
     @StateObject private var store = Store()
-    var body: some Scene { WindowGroup { MobileScreen(store: store) } }
+    %s
+    var body: some Scene { WindowGroup { %s } }
 }
-|} support file_case declarations key (emit initial) send_file view
+|} support file_case records declarations key (emit initial) send_file view font_init (if Option.is_some portable then "NavigationStack { MobileScreen(store: store) }" else "MobileScreen(store: store)")
 
-let build ~vo_file =
+let build ~source ~vo_file =
   let library = DirPath.make (List.rev_map Id.of_string ["Soma"; "Mobile"]) in
   let main = Libnames.qualid_of_ident (Id.of_string "main") in
   if List.exists (DirPath.equal library) (Library.loaded_libraries ()) then
@@ -375,6 +315,8 @@ let build ~vo_file =
       let text = Nametab.global (Libnames.qualid_of_string "Soma.Mobile.text_app") in
       let live = Nametab.global (Libnames.qualid_of_string "Soma.Mobile.live_app") in
       let head, _ = Constr.decompose_app_list (Reduction.whd_all env ty) in
+      let portable = Nametab.global (Libnames.qualid_of_string "Soma.Mobile.portable_app") in
+      let html = ref None in
       let source = match Constr.kind head with
         | Constr.Ind (i, _) when GlobRef.CanOrd.equal expected (GlobRef.IndRef i) ->
           let sigma, term = Evd.fresh_global env (Evd.from_env env) ref_ in
@@ -385,12 +327,40 @@ let build ~vo_file =
           Some (text_swift env (EConstr.to_constr sigma term))
         | Constr.Ind (i, _) when GlobRef.CanOrd.equal live (GlobRef.IndRef i) ->
           let sigma, term = Evd.fresh_global env (Evd.from_env env) ref_ in
-          Some (live_swift env (EConstr.to_constr sigma term))
+          let main = EConstr.to_constr sigma term in
+          (try Some (live_swift env main) with Extended_widget ->
+            match constructor (Reduction.whd_all env main) with
+            | 1,[m;_;_;root] ->
+              let portable = SomaMobilePortable.generate ~source ~web:false ~assets:(Hashtbl.create 4) env m root in
+              Some (live_swift ~portable env main)
+            | _ -> error "expected LiveApp")
+        | Constr.Ind (i, _) when GlobRef.CanOrd.equal portable (GlobRef.IndRef i) ->
+          let sigma, term = Evd.fresh_global env (Evd.from_env env) ref_ in
+          let main = EConstr.to_constr sigma term in
+          (match constructor (Reduction.whd_all env main) with
+           | 1,[m;init;key;root] ->
+             let assets = Hashtbl.create 4 in
+             let generate web = SomaMobilePortable.generate ~source ~web ~assets env m root in
+             let native = generate false in
+             let browser = generate true in
+             let _,emit,_,_ = model_backend ~web:true env m in
+             let storage = match constructor (Reduction.whd_all env key) with
+               | 1,[_;k]->emit k | _->"null" in
+             let css = List.map (fun (name,data,_)->"@font-face{font-family:"^name^";src:url(data:font/ttf;base64,"^data^")}") browser.fonts |> String.concat "\n" in
+             html := Some (SomaMobileBrowser.header ^ "\nconst css=document.createElement('style');css.textContent=" ^ js_string (":root{"^browser.css_defaults^"}"^css) ^
+               ";document.head.append(css);\nconst storage=" ^ storage ^ ";let state=" ^ emit init ^
+               ";try{if(storage && localStorage.getItem(storage))state=JSON.parse(localStorage.getItem(storage))}catch{}\nfunction root(){return " ^
+               browser.view ^ "}\n" ^ browser.routes ^ ";\ndraw();</script>\n");
+             Some (live_swift ~portable:native env main)
+           | _ -> error "expected PortableApp")
         | _ -> None in
       Option.iter (fun source ->
-        let path = Filename.remove_extension vo_file ^ ".swift" in
+        let write ext source =
+        let path = Filename.remove_extension vo_file ^ ext in
         let temp, oc = Filename.open_temp_file ~temp_dir:(Filename.dirname path) ".mobile-" ".swift" in
         Fun.protect ~finally:(fun () -> close_out_noerr oc; if Sys.file_exists temp then Sys.remove temp)
           (fun () -> output_string oc source; close_out oc; Sys.rename temp path);
-        SomaBuildInfo.publish_products [path]) source
+        path in
+        let swift = write ".swift" source in
+        SomaBuildInfo.publish_products (swift :: Option.to_list (Option.map (write ".html") !html))) source
     | _ -> ()

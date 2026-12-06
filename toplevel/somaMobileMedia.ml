@@ -57,6 +57,7 @@ struct PhotoButton: View {
     let cancelled: () -> Void
     let denied: () -> Void
     let failure: (String) -> Void
+    var report: (String) -> Void = { _ in }
     @State private var presenting = false
     @State private var requesting = false
 
@@ -71,15 +72,16 @@ struct PhotoButton: View {
 
     var body: some View {
         Button {
+            report("Requesting camera")
             requesting = true
             Task { @MainActor in
                 defer { requesting = false }
                 let access = AVCaptureDevice.authorizationStatus(for: .video)
-                guard access != .denied && access != .restricted else { denied(); return }
+                guard access != .denied && access != .restricted else { report("Failed"); denied(); return }
                 guard UIImagePickerController.isSourceTypeAvailable(.camera) else {
-                    failure("Camera unavailable"); return
+                    report("Failed"); failure("Camera unavailable"); return
                 }
-                guard await AVCaptureDevice.requestAccess(for: .video) else { denied(); return }
+                guard await AVCaptureDevice.requestAccess(for: .video) else { report("Failed"); denied(); return }
                 presenting = true
             }
         } label: { Text(verbatim: title) }
@@ -88,9 +90,10 @@ struct PhotoButton: View {
             StillCamera(capture: { image in
                 presenting = false
                 do {
-                    captured(try Self.save(image))
-                } catch { failure(error.localizedDescription) }
-            }, cancel: { presenting = false; cancelled() })
+                    let ref = try Self.save(image)
+                    report("Completed"); captured(ref)
+                } catch { report("Failed"); failure(error.localizedDescription) }
+            }, cancel: { presenting = false; report("Cancelled"); cancelled() })
             .ignoresSafeArea()
             .interactiveDismissDisabled()
         }
@@ -185,14 +188,16 @@ struct AudioButtons: View {
     let finished: (String) -> Void
     let denied: () -> Void
     let failure: (String) -> Void
+    var report: (String) -> Void = { _ in }
     @StateObject private var recorder = VoiceRecorder()
     @Environment(\.scenePhase) private var phase
     var body: some View {
         HStack {
-            Button { recorder.start(finished: finished, denied: denied, failure: failure) }
+            Button { recorder.start(finished: { report("Completed"); finished($0) }, denied: { report("Failed"); denied() }, failure: { report("Failed"); failure($0) }) }
                 label: { Text(verbatim: startTitle) }.disabled(recorder.busy)
             Button { recorder.stop() } label: { Text(verbatim: stopTitle) }.disabled(!recorder.recording)
         }
+        .onChange(of: recorder.recording) { _, active in if active { report("Recording") } }
         .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { note in
             if (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.began.rawValue,
                recorder.recording { recorder.abandon() }

@@ -1,0 +1,33 @@
+Require Import Mobile.
+
+Record item := Item { item_id : string; caption : string }.
+Inductive mode := Editing | Reading.
+Record model := Model { draft : string; items : list item; choice : mode }.
+edit_draft (s : string) (m : model) := Model s (items m) (choice m).
+select_mode (v : mode) (m : model) := Model (draft m) (items m) v.
+mode_name (v : mode) := match v with | Editing => "Edit" | Reading => "Read" end.
+editable (m : model) := match choice m with | Editing => true | Reading => false end.
+problem (m : model) := if String.eqb (draft m) "" then "Enter an item name" else "".
+add_item (m : model) := Model "" (cons (Item (draft m) (draft m)) (items m)) (choice m).
+
+ink := ColorToken "ink" 20 35 50.
+paper := ColorToken "paper" 245 245 245.
+gap := SpaceToken "gap" 8.
+hairline := BorderToken "edge" 1.
+action := Variant ink paper hairline gap (SizeToken "target" 44).
+active_action := Variant paper ink hairline gap (SizeToken "target" 44).
+button_states := ActionAppearance action active_action active_action action action.
+body_role := TextRole SystemFont 17 Regular gap.
+detail : route item := Route "detail".
+arrow := Icon [Point 2 2, Point 22 12, Point 2 22].
+detail_view (x : item) : widget model := Readout (fun _ => item_id x).
+item_view (x : item) : widget model :=
+  Row [Symbol arrow, Readout (fun _ => caption x), LinkTo detail "Details" (fun _ => x) detail_view].
+main := PortableApp (Model "" [Item "one" "Same", Item "two" "Same"] Editing) None
+  (Theme [ColorValue (ColorToken "ink" 20 60 120)]
+    (Typography body_role
+      (Layout Down Leading gap gap (Some 560)
+        [Choose "Mode" [Editing, Reading] mode_name choice select_mode,
+         When editable (Field "Item name" "Type a name" PlainText draft edit_draft problem),
+         Layout Across Leading gap gap None [Flexible, ActionStates button_states editable "add" (IconPress arrow "Add item" add_item)],
+         WhenOperation "add" Idle (Rule ink hairline), Keyed items item_id item_view]))).

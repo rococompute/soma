@@ -50,4 +50,24 @@ cp "$root/examples/example_files/mobile_catalog/mobile_catalog.soma" .
 "$soma" build mobile_catalog.soma -o second/mobile_catalog.vo
 cmp first/mobile_catalog.swift second/mobile_catalog.swift
 python3 "$root/dev/mobile-privacy-check.py" "$root" first/mobile_catalog.swift
-echo 'SwiftUI lowering checks passed'
+cp "$root/examples/example_files/mobile_portable/mobile_portable.soma" .
+"$soma" build mobile_portable.soma -o first/mobile_portable.vo
+"$soma" build mobile_portable.soma -o second/mobile_portable.vo
+cmp first/mobile_portable.swift second/mobile_portable.swift
+cmp first/mobile_portable.html second/mobile_portable.html
+sed 's/Variant ink paper hairline gap/Variant ink paper hairline ink/' mobile_portable.soma > wrong_token.soma
+if "$soma" build wrong_token.soma -o invalid/wrong_token.vo > invalid.log 2>&1; then
+    echo 'accepted a color token as spacing' >&2; exit 1
+fi
+grep -q 'space_token' invalid.log
+sed 's/LinkTo detail "Details" (fun _ => x)/LinkTo detail "Details" (fun _ => "wrong")/' mobile_portable.soma > wrong_route.soma
+if "$soma" build wrong_route.soma -o invalid/wrong_route.vo > invalid.log 2>&1; then
+    echo 'accepted a string for an item route' >&2; exit 1
+fi
+grep -q 'item' invalid.log
+cp "$root/doc/tools/rocqrst/notations/UbuntuMono-B.ttf" .
+sed 's/TextRole SystemFont/TextRole (BundledFont "UbuntuMono-B.ttf" "UbuntuMono-Bold")/' mobile_portable.soma > font_example.soma
+"$soma" build font_example.soma -o first/font_example.vo
+grep -q 'registerSomaFonts()' first/font_example.swift
+grep -q '@font-face' first/font_example.html
+echo 'SwiftUI and portable lowering checks passed'

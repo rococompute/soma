@@ -3463,3 +3463,38 @@ uploads. The file tests generate image pixels and silence; they do not
 acquire sensor input. The script resets the test app's two simulator
 privacy grants on exit. On a test iPhone, also check the live preview,
 take and accept a picture, and record then stop a note before sending it.
+
+### Portable Mobile views
+
+The [portable inventory example](examples/example_files/mobile_portable/mobile_portable.soma)
+builds a standalone HTML application and SwiftUI source from one checked model,
+view and set of reducers. Build it with `soma build mobile_portable.soma`, or
+package the native app with `soma ios mobile_portable.soma --output Inventory.app`.
+Use `PortableApp initial persistence_key view` as the entry point.
+
+Declare colors with RGB channels from 0 to 255. Spacing, border widths and control
+sizes have distinct token types. Give a token a stable name and default, then use
+`Theme` around a subtree to override the same name and type. Bind a `Variant` to
+a Soma definition and apply it to buttons or media controls with `ActionStyle`.
+`Typography` applies a role to a subtree. Use `BundledFont "Family.ttf" "PostScriptName"`
+with an app-relative TrueType or OpenType file and the face's internal PostScript
+name. The compiler embeds the file into both outputs. SwiftUI scales relative
+to its body text style.
+
+`Layout` takes an axis, logical alignment, gap, padding, optional maximum width
+and children. `Field` separates its persistent label, prompt, keyboard,
+controlled value, change reducer and current error. An empty error clears
+validation. `Choose` accepts typed values, including closed enumerations.
+`Keyed` takes a list projection, stable string key and row renderer.
+A duplicate key displays a diagnostic in place of that collection.
+`LinkTo` captures a route parameter when activated. Use a unique route name for
+each destination. `Symbol` is decorative and `IconPress` requires a spoken label.
+
+Use `ActionStates` with an `ActionAppearance` to select normal, pressed,
+focused, disabled and pending variants. Its operation name identifies the
+request to observe. `WhenOperation` renders a subtree for a typed phase.
+Wrap a request or recorder with `Operation "name"` and place
+`OperationStatus "name"` nearby to announce changes. `CancelOperation` cancels
+an active network request. `ImagePreview` and `AudioPreview` consume the same
+temporary references as uploads. Browsers keep these references for the
+current page session. Browser requests use normal browser origin rules.

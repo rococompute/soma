@@ -31,7 +31,8 @@ final class CatalogRuntimeTests: XCTestCase {
         XCTAssertThrowsError(try MediaFiles.resolve("../" + reference))
         let done = expectation(description: "file-backed POST completed")
         let store = Store()
-        store.send(endpoint, payload: .file(reference), mime: "image/jpeg", success: { response, state in
+        store.send(endpoint, payload: .file(reference), mime: "image/jpeg", operation: "photo", success: { response, state in
+            XCTAssertEqual(store.status["photo"], "Completed")
             XCTAssertEqual(response, "stored image/jpeg (\(bytes.count) bytes)")
             done.fulfill()
             return state
@@ -40,7 +41,21 @@ final class CatalogRuntimeTests: XCTestCase {
             done.fulfill()
             return state
         })
+        XCTAssertTrue(store.busy("photo"))
+        store.send(endpoint, operation: "photo", success: { _, state in
+            XCTFail("Duplicate activation reached the server"); return state
+        }, failure: { _, state in
+            XCTFail("Duplicate activation ran a callback"); return state
+        })
         await fulfillment(of: [done], timeout: 8)
+        XCTAssertFalse(store.busy("photo"))
+        store.send(endpoint, operation: "cancel", success: { _, state in
+            XCTFail("Cancelled request completed"); return state
+        }, failure: { _, state in
+            XCTFail("Cancelled request ran its failure callback"); return state
+        })
+        store.cancel("cancel")
+        XCTAssertEqual(store.status["cancel"], "Cancelled")
         // Encode an AAC clip from zero samples. This tests upload bytes
         // without recording the Mac's microphone or sending ambient audio.
         let audio = try MediaFiles.create("m4a")

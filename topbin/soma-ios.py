@@ -80,7 +80,7 @@ def main():
         subprocess.run([compiler, "build", str(source), "-o", str(work / source.with_suffix(".vo").name)], check=True)
         swift = work / source.with_suffix(".swift").name
         if not swift.is_file():
-            raise ValueError("define main as a Mobile.app, Mobile.text_app, or Mobile.live_app in the application source")
+            raise ValueError("define main as a Mobile.app, Mobile.text_app, Mobile.live_app, or Mobile.portable_app in the application source")
         privacy = privacy_settings(source, swift.read_text())
         if args.device_project:
             project = work / "device"

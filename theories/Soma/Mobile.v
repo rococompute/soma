@@ -41,6 +41,34 @@ Record text_app (Model : Type) := TextApp {
 }.
 Arguments TextApp {Model} _ _ _ _ _.
 
+(** Names identify inherited tokens. Each reference carries its default.
+    The four types prevent mixing unrelated dimensions at a call site. *)
+Record color_token := ColorToken { color_name : string; red : nat; green : nat; blue : nat }.
+Record space_token := SpaceToken { space_name : string; space_points : nat }.
+Record border_token := BorderToken { border_name : string; border_points : nat }.
+Record size_token := SizeToken { size_name : string; size_points : nat }.
+Inductive token := ColorValue (c : color_token) | SpaceValue (s : space_token)
+  | BorderValue (b : border_token) | SizeValue (s : size_token).
+Inductive alignment := Leading | Centered | Trailing.
+Inductive axis := Across | Down.
+Inductive font_family := SystemFont | BundledFont (asset postscript : string).
+Inductive font_weight := Regular | Medium | Bold.
+Record text_role := TextRole { family : font_family; point_size : nat;
+  weight : font_weight; line_gap : space_token }.
+Record variant := Variant { foreground : color_token; background : color_token;
+  edge : border_token; inset : space_token; minimum : size_token }.
+Inductive operation_phase := Idle | Loading | Uploading | Recording | Completed | Cancelled | Failed.
+Record action_appearance := ActionAppearance {
+  normal_style : variant; pressed_style : variant; focused_style : variant;
+  disabled_style : variant; pending_style : variant
+}.
+Inductive keyboard := PlainText | EmailAddress | WebAddress | Numeric.
+Record route (P : Type) := Route { route_name : string }.
+Arguments Route {P} _.
+(** Icons use a shared SVG viewBox of 24 by 24 and a filled polygon. *)
+Record point := Point { px : nat; py : nat }.
+Record icon := Icon { outline : list point }.
+
 (** Composable controls parameterized by the application model. HTTP
     callbacks consume a UTF-8 response body or error and the current model. *)
 #[warnings="-register-all"]
@@ -57,7 +85,32 @@ Inductive widget (M : Type) :=
 | Photo (title : string) (captured : string -> M -> M) (cancelled denied : M -> M)
         (failure : string -> M -> M)
 | RecordAudio (start_title stop_title : string) (finished : string -> M -> M)
-              (denied : M -> M) (failure : string -> M -> M).
+              (denied : M -> M) (failure : string -> M -> M)
+| Theme (overrides : list token) (child : widget M)
+| Typography (role : text_role) (child : widget M)
+| Layout (direction : axis) (align : alignment) (gap padding : space_token)
+    (maximum_width : option nat) (children : list (widget M))
+| Flexible
+| Rule (ink : color_token) (thickness : border_token)
+| ActionStyle (appearance : variant) (enabled : M -> bool) (child : widget M)
+| Field (label prompt : string) (kind : keyboard) (value : M -> string)
+    (change : string -> M -> M) (validation : M -> string)
+| Choose (T : Type) (label : string) (choices : list T) (display : T -> string)
+    (selected : M -> T) (change : T -> M -> M)
+| When (visible : M -> bool) (child : widget M)
+| Keyed (T : Type) (items : M -> list T) (key : T -> string) (render : T -> widget M)
+| LinkTo (P : Type) (target : route P) (label : string) (parameter : M -> P)
+    (destination : P -> widget M)
+| Symbol (image : icon)
+| IconPress (image : icon) (accessible_label : string) (change : M -> M)
+| ImagePreview (label : string) (reference : M -> string)
+| AudioPreview (label : string) (reference : M -> string)
+| Operation (name : string) (child : widget M)
+| OperationStatus (name : string)
+| CancelOperation (name label : string)
+| WhenOperation (name : string) (phase : operation_phase) (child : widget M)
+| ActionStates (appearance : action_appearance) (enabled : M -> bool)
+    (operation_name : string) (child : widget M).
 Arguments Readout {M} _.
 Arguments Entry {M} _ _ _.
 Arguments Press {M} _ _.
@@ -77,3 +130,29 @@ Record live_app (M : Type) := LiveApp {
   live_view : widget M
 }.
 Arguments LiveApp {M} _ _ _.
+
+Arguments Theme {M} _ _.
+Arguments Typography {M} _ _.
+Arguments Layout {M} _ _ _ _ _ _.
+Arguments Rule {M} _ _.
+Arguments ActionStyle {M} _ _ _.
+Arguments Field {M} _ _ _ _ _ _.
+Arguments When {M} _ _.
+Arguments Symbol {M} _.
+Arguments IconPress {M} _ _ _.
+Arguments ImagePreview {M} _ _.
+Arguments AudioPreview {M} _ _.
+Arguments Operation {M} _ _.
+Arguments OperationStatus {M} _.
+Arguments CancelOperation {M} _ _.
+Arguments WhenOperation {M} _ _ _.
+Arguments ActionStates {M} _ _ _ _.
+Arguments Flexible {M}.
+Arguments Choose {M T} _ _ _ _ _.
+Arguments Keyed {M T} _ _ _.
+Arguments LinkTo {M P} _ _ _ _.
+
+(** Emit a standalone browser application alongside the SwiftUI source. *)
+Record portable_app (M : Type) := PortableApp { portable_initial : M;
+  portable_storage : option string; portable_view : widget M }.
+Arguments PortableApp {M} _ _ _.
