@@ -53,7 +53,7 @@ def main():
         subprocess.run([compiler, "build", str(source), "-o", str(work / source.with_suffix(".vo").name)], check=True)
         swift = work / source.with_suffix(".swift").name
         if not swift.is_file():
-            raise ValueError("define main as a Mobile.app or Mobile.text_app in the application source")
+            raise ValueError("define main as a Mobile.app, Mobile.text_app, or Mobile.live_app in the application source")
         bundle = work / output.name
         bundle.mkdir()
         with (bundle / "Info.plist").open("wb") as f:

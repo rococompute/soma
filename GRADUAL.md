@@ -3342,7 +3342,35 @@ xcrun simctl install booted /tmp/Text.app
 xcrun simctl launch booted org.soma.mobile-text
 ```
 
-The simulator smoke tests drive both installed applications through the
+The [feed app](examples/example_files/mobile_feed/mobile_feed.soma) uses
+`LiveApp initial persistence_key view`. A key of `Some "feed.v1"` stores the
+whole Codable model as JSON in the application's on-device UserDefaults
+after each state change. On launch an absent or undecodable snapshot uses
+the declared initial model. Use `None` for transient state, and a new key
+for an incompatible model. Store small preferences and drafts here; this
+mechanism has no Keychain protection or migration layer.
+
+Build reusable widget values with `Column`, `Row`, `Readout`, `Entry` and
+`Press`. `Each items render` evaluates the model's string list at runtime
+and renders a widget per element; duplicate values are allowed and row
+identity is positional. Model fields support strings and lists of strings.
+The compiler lowers empty lists and cons directly into Swift arrays.
+
+`Get title address success failure` creates a button that starts an
+asynchronous HTTP GET. A 2xx UTF-8 body goes to `success body currentModel`.
+Invalid addresses, transport errors, non-2xx responses and invalid UTF-8 go
+to `failure reason currentModel`. Both reducers run on the main actor using
+the model at completion, so they can preserve edits made during the request.
+Starting another GET supersedes the previous one for that store. Use HTTPS
+for remote endpoints subject to Apple's transport security settings.
+
+```sh
+soma ios examples/example_files/mobile_feed/mobile_feed.soma --output /tmp/Feed.app
+xcrun simctl install booted /tmp/Feed.app
+xcrun simctl launch booted org.soma.mobile-feed
+```
+
+The simulator smoke tests drive all three installed applications through the
 accessibility interface. With the default bundle ID, a booted simulator,
 and XcodeGen installed, generate the test project in a temporary directory:
 
@@ -3357,3 +3385,7 @@ Set `SIMULATOR_UDID` to the booted device used for installation. The test
 checks zero, three increments, saturation at three and reset to zero. The
 text test enters a fresh random value, deletes its last character, types a
 replacement and checks both the field and the derived greeting.
+
+The feed test holds a loopback HTTP request open while editing the URL,
+checks that completion preserves the edit, renders two response rows,
+handles a 503 and checks model restoration after relaunch.

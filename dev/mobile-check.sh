@@ -41,4 +41,8 @@ if "$soma" build mobile_text.soma -o invalid/mobile_text.vo > invalid.log 2>&1; 
 fi
 grep -q 'unsupported runtime expression' invalid.log
 test ! -f invalid/mobile_text.swift
+cp "$root/examples/example_files/mobile_feed/mobile_feed.soma" .
+"$soma" build mobile_feed.soma -o first/mobile_feed.vo
+"$soma" build mobile_feed.soma -o second/mobile_feed.vo
+cmp first/mobile_feed.swift second/mobile_feed.swift
 echo 'SwiftUI lowering checks passed'

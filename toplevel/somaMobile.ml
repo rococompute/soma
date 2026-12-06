@@ -99,26 +99,28 @@ struct MobileScreen: View {
 (* Lower an open term by beta-reducing transparent helpers. Keep the
    runtime input and state as variables, and recognize string operations
    before unfolding their recursive Gallina definitions. *)
-let text_swift env main =
+let model_backend env model =
   let is_ind gr i = GlobRef.CanOrd.equal gr (GlobRef.IndRef i) in
   let string_ref = Rocqlib.lib_ref "core.string.type" in
   let append_ref = Nametab.global (Libnames.qualid_of_string "Stdlib.Strings.String.append") in
-  let model, initial, update, title, value, label =
-    match constructor (Reduction.whd_all env main) with
-    | 1, [m; i; u; t; v; l] -> m, i, u, t, v, l
-    | _ -> error "expected a closed TextApp declaration" in
   let model_ind = match Constr.kind (Reduction.whd_all env model) with
     | Constr.Ind (i, _) when Structures.Structure.mem env i -> i
-    | _ -> error "text model must be a record of strings" in
+    | _ -> error "mobile model must be a record" in
   let block, packet = Inductive.lookup_mind_specif env model_ind in
   let fields, _ = packet.Declarations.mind_nf_lc.(0) in
-  let string_field = function
+  let list_ref = Rocqlib.lib_ref "core.list.type" in
+  let is_string ty = match Constr.kind (Reduction.whd_all env ty) with
+    | Constr.Ind (i, _) -> is_ind string_ref i | _ -> false in
+  let field_type decl = match decl with
     | Context.Rel.Declaration.LocalAssum (_, ty) ->
-      (match Constr.kind (Reduction.whd_all env ty) with
-       | Constr.Ind (i, _) -> is_ind string_ref i | _ -> false)
-    | _ -> false in
-  if block.Declarations.mind_nparams <> 0 || not (List.for_all string_field fields)
-  then error "text model requires non-parameterized records with string fields";
+      let head, args = Constr.decompose_app_list (Reduction.whd_all env ty) in
+      (match Constr.kind head, args with
+       | Constr.Ind (i, _), [item] when is_ind list_ref i && is_string item -> "[String]"
+       | _ when is_string ty -> "String"
+       | _ -> error "mobile model fields must be strings or lists of strings")
+    | _ -> error "mobile model fields must be stored values" in
+  if block.Declarations.mind_nparams <> 0 then error "expected a non-parameterized mobile model";
+  let types = List.map field_type (List.rev fields) in
   let names = List.rev fields |> List.mapi (fun i decl ->
     match Context.Rel.Declaration.get_name decl with
     | Name id ->
@@ -130,13 +132,17 @@ let text_swift env main =
   let projections = Structures.Structure.find_projections env model_ind in
   let belongs_to_model c = List.exists (function
     | Some p -> Constant.CanOrd.equal c p | None -> false) projections in
-  let unsupported () = error "unsupported runtime expression in TextApp (expected a string literal, append, model constructor, or field projection)" in
+  let unsupported () = error "unsupported runtime expression in mobile model" in
   let rec emit term =
     let head, args = Constr.decompose_app_list term in
     let apply body rest = emit (Constr.mkApp (body, Array.of_list rest)) in
     match Constr.kind head, args with
     | Constr.Rel 1, [] -> "state"
     | Constr.Rel 2, [] -> "input"
+    | Constr.Rel n, [] when n >= 3 -> "item" ^ string_of_int (n - 2)
+    | Constr.Construct ((i, 1), _), [_] when is_ind list_ref i -> "[]"
+    | Constr.Construct ((i, 2), _), [_; x; xs] when is_ind list_ref i ->
+      "([" ^ emit x ^ "] + " ^ emit xs ^ ")"
     | Constr.Lambda (_, _, body), arg :: rest -> apply (Vars.subst1 arg body) rest
     | Constr.LetIn (_, v, _, body), rest -> apply (Vars.subst1 v body) rest
     | Constr.Cast (v, _, _), rest -> apply v rest
@@ -155,6 +161,15 @@ let text_swift env main =
        | exception Environ.NotEvaluableConst _ -> unsupported ())
     | _ -> unsupported () in
   let call fn args = emit (Constr.mkApp (fn, Array.of_list args)) in
+  let declarations = List.mapi (fun i ty -> "    let " ^ field i ^ ": " ^ ty) types in
+  String.concat "\n" declarations, emit, call
+
+let text_swift env main =
+  let model, initial, update, title, value, label =
+    match constructor (Reduction.whd_all env main) with
+    | 1, [m; i; u; t; v; l] -> m, i, u, t, v, l
+    | _ -> error "expected a closed TextApp declaration" in
+  let declarations, emit, call = model_backend env model in
   let state = Constr.mkRel 1 and input = Constr.mkRel 2 in
   Printf.sprintf {|import SwiftUI
 
@@ -184,8 +199,120 @@ struct MobileScreen: View {
 @main struct SomaApp: App {
     var body: some Scene { WindowGroup { MobileScreen() } }
 }
-|} (String.concat "\n" (List.mapi (fun i _ -> "    let " ^ field i ^ ": String") fields))
+|} declarations
     (call update [input; state]) (emit initial) (emit title) (call value [state]) (call label [state])
+
+let live_swift env main =
+  let whd = Reduction.whd_all env in
+  let model, initial, key, root = match constructor (whd main) with
+    | 1, [m; i; k; r] -> m, i, k, r
+    | _ -> error "expected a closed LiveApp declaration" in
+  let declarations, emit, call = model_backend env model in
+  let state = Constr.mkRel 1 and input = Constr.mkRel 2 in
+  let key = match constructor (whd key) with
+    | 1, [_; s] -> emit s
+    | 2, [_] -> "nil"
+    | _ -> error "expected an optional persistence key" in
+  let rec widget depth indent term =
+    let pad = String.make indent ' ' in
+    let nested children = String.concat "\n" (List.map (widget depth (indent+4)) children) in
+    let rec children xs = match constructor (whd xs) with
+      | 1, [_] -> []
+      | 2, [_; x; rest] -> x :: children rest
+      | _ -> error "expected a static list of child widgets; use Each for model data" in
+    match constructor (whd term) with
+    | 1, [_; value] -> pad ^ "Text(verbatim: " ^ call value [state] ^ ")"
+    | 2, [_; title; value; change] ->
+      Printf.sprintf "%sTextField(%s, text: Binding(get: { %s }, set: { input in store.set(%s) }))"
+        pad (emit title) (call value [state]) (call change [input; state])
+    | 3, [_; title; change] ->
+      Printf.sprintf "%sButton { store.set(%s) } label: { Text(verbatim: %s) }"
+        pad (call change [state]) (emit title)
+    | 4, [_; title; url; success; failure] ->
+      Printf.sprintf "%sButton { store.get(%s, success: { input, state in %s }, failure: { input, state in %s }) } label: { Text(verbatim: %s) }"
+        pad (call url [state]) (call success [input; state]) (call failure [input; state]) (emit title)
+    | (5 | 6 as tag), [_; xs] ->
+      pad ^ (if tag=5 then "VStack" else "HStack") ^ " {\n" ^ nested (children xs) ^ "\n" ^ pad ^ "}"
+    | 7, [_; items; render] ->
+      let item = Constr.mkRel (depth+3) in
+      let child = Constr.mkApp (render, [|item|]) in
+      Printf.sprintf "%sForEach(Array((%s as [String]).enumerated()), id: \\.offset) { _, %s in\n%s\n%s}"
+        pad (call items [state]) (emit item) (widget (depth+1) (indent+4) child) pad
+    | _ -> error "unsupported mobile widget" in
+  Printf.sprintf {|import Foundation
+import SwiftUI
+
+struct Model: Codable {
+%s
+}
+
+@MainActor final class Store: ObservableObject {
+    @Published private(set) var state: Model
+    private let key: String? = %s
+    private var request: Task<Void, Never>?
+
+    init() {
+        if let key, let data = UserDefaults.standard.data(forKey: "soma.mobile." + key),
+           let saved = try? JSONDecoder().decode(Model.self, from: data) {
+            state = saved
+        } else {
+            state = %s
+        }
+    }
+
+    func set(_ next: Model) {
+        if let key, let data = try? JSONEncoder().encode(next) {
+            UserDefaults.standard.set(data, forKey: "soma.mobile." + key)
+        }
+        state = next
+    }
+
+    func get(_ address: String, success: @escaping (String, Model) -> Model,
+             failure: @escaping (String, Model) -> Model) {
+        request?.cancel()
+        guard let url = URL(string: address), let scheme = url.scheme?.lowercased(),
+              ["http", "https"].contains(scheme), url.host != nil else {
+            set(failure("Invalid HTTP URL", state))
+            return
+        }
+        request = Task {
+            do {
+                let (data, response) = try await URLSession.shared.data(from: url)
+                try Task.checkCancellation()
+                guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+                guard (200..<300).contains(http.statusCode) else {
+                    set(failure("HTTP \(http.statusCode)", state))
+                    return
+                }
+                guard let body = String(data: data, encoding: .utf8) else {
+                    set(failure("Invalid UTF-8 response", state))
+                    return
+                }
+                set(success(body, state))
+            } catch {
+                if !Task.isCancelled { set(failure(error.localizedDescription, state)) }
+            }
+        }
+    }
+}
+
+struct MobileScreen: View {
+    @ObservedObject var store: Store
+    private var state: Model { store.state }
+
+    var body: some View {
+        ScrollView {
+%s
+        }
+        .padding()
+    }
+}
+
+@main struct SomaApp: App {
+    @StateObject private var store = Store()
+    var body: some Scene { WindowGroup { MobileScreen(store: store) } }
+}
+|} declarations key (emit initial) (widget 0 12 root)
 
 let build ~vo_file =
   let library = DirPath.make (List.rev_map Id.of_string ["Soma"; "Mobile"]) in
@@ -198,6 +325,7 @@ let build ~vo_file =
       let ty, _ = Typeops.type_of_global_in_context env ref_ in
       let expected = Nametab.global (Libnames.qualid_of_string "Soma.Mobile.app") in
       let text = Nametab.global (Libnames.qualid_of_string "Soma.Mobile.text_app") in
+      let live = Nametab.global (Libnames.qualid_of_string "Soma.Mobile.live_app") in
       let head, _ = Constr.decompose_app_list (Reduction.whd_all env ty) in
       let source = match Constr.kind head with
         | Constr.Ind (i, _) when GlobRef.CanOrd.equal expected (GlobRef.IndRef i) ->
@@ -207,6 +335,9 @@ let build ~vo_file =
         | Constr.Ind (i, _) when GlobRef.CanOrd.equal text (GlobRef.IndRef i) ->
           let sigma, term = Evd.fresh_global env (Evd.from_env env) ref_ in
           Some (text_swift env (EConstr.to_constr sigma term))
+        | Constr.Ind (i, _) when GlobRef.CanOrd.equal live (GlobRef.IndRef i) ->
+          let sigma, term = Evd.fresh_global env (Evd.from_env env) ref_ in
+          Some (live_swift env (EConstr.to_constr sigma term))
         | _ -> None in
       Option.iter (fun source ->
         let path = Filename.remove_extension vo_file ^ ".swift" in

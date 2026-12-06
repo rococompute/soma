@@ -40,3 +40,29 @@ Record text_app (Model : Type) := TextApp {
   text_label : Model -> string
 }.
 Arguments TextApp {Model} _ _ _ _ _.
+
+(** Composable controls parameterized by the application model. HTTP
+    callbacks consume a UTF-8 response body or error and the current model. *)
+#[warnings="-register-all"]
+Inductive widget (M : Type) :=
+| Readout (value : M -> string)
+| Entry (title : string) (value : M -> string) (change : string -> M -> M)
+| Press (title : string) (change : M -> M)
+| Get (title : string) (url : M -> string) (success failure : string -> M -> M)
+| Column (children : list (widget M))
+| Row (children : list (widget M))
+| Each (items : M -> list string) (render : string -> widget M).
+Arguments Readout {M} _.
+Arguments Entry {M} _ _ _.
+Arguments Press {M} _ _.
+Arguments Get {M} _ _ _ _.
+Arguments Column {M} _.
+Arguments Row {M} _.
+Arguments Each {M} _ _.
+
+Record live_app (M : Type) := LiveApp {
+  live_initial : M;
+  persistence_key : option string;
+  live_view : widget M
+}.
+Arguments LiveApp {M} _ _ _.

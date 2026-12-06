@@ -1,0 +1,17 @@
+Require Import Mobile.
+
+Record model := Model { address : string; entries : list string; notice : string }.
+
+change_address (url : string) (m : model) := Model url (entries m) "".
+received (body : string) (m : model) :=
+  Model (address m) (cons body (entries m)) "Saved response".
+failed (reason : string) (m : model) :=
+  Model (address m) (entries m) (String.append "Request failed: " reason).
+clear_feed (m : model) := Model (address m) [] "".
+
+toolbar := Row [Get "Fetch" address received failed, Press "Clear" clear_feed].
+response_row (body : string) : widget model :=
+  Row [Readout (fun _ => String.append "Response: " body)].
+main := LiveApp (Model "" [] "") (Some "feed.v1")
+  (Column [Entry "URL" address change_address, toolbar, Readout notice,
+           Each entries response_row]).
