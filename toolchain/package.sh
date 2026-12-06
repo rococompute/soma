@@ -51,6 +51,12 @@ test -f "$out/opt/soma/lib/soma-runtime/plugins/ltac/ltac_plugin.cmxs"
 test -f "$out/opt/soma/lib/coq/theories/Init/Prelude.vo"
 printf '%s\n' 'path="/opt/soma/lib"' 'destdir="/opt/soma/lib"' > "$out/opt/soma/lib/findlib.conf"
 
+# What an agent in the guest reads first: /opt/soma-builder/AGENTS.md, and
+# the language guide and examples of the same Soma revision.
+mkdir -p "$out/opt/soma/doc" "$out/opt/soma-builder"
+tar -xf /in/soma.tar -C "$out/opt/soma/doc" README.md GRADUAL.md examples
+cp /in/AGENTS.md "$out/opt/soma-builder/AGENTS.md"
+
 printf '== Debian programs\n'
 programs="/usr/bin/make /bin/sh /bin/bash /usr/bin/gcc /usr/bin/cc /usr/bin/as /usr/bin/ld /usr/bin/ld.bfd \
   /usr/bin/ar /usr/bin/ranlib /usr/bin/objcopy /usr/bin/nm /usr/bin/strip /usr/bin/readelf \
@@ -75,6 +81,9 @@ done | sort -u | while read -r lib; do
   copy_runtime "$lib"
 done
 copy_runtime /lib/ld-linux-aarch64.so.1
+# Kykeon's guests run with LANG=C.UTF-8; without glibc's C.utf8 locale,
+# bash warns "setlocale: LC_ALL: cannot change locale" on every command.
+if [ -d /usr/lib/locale/C.utf8 ]; then copy /usr/lib/locale/C.utf8; fi
 
 printf '== guest entry\n'
 mkdir -p "$out/usr/bin"

@@ -36,6 +36,62 @@ unpacked overlay occupies about 1.4 GiB. Allow about 3 GiB of temporary
 space for Kykeon to stage and archive it, or set `TMPDIR` to a volume with
 that capacity.
 
+## Have a coding agent work on an application
+
+```sh
+scripts/build-app fixtures/counter_server -o _build/try --agent codex --boot \
+  --task 'Add a /health endpoint that answers 200 with the body ok.'
+```
+
+`--agent` boots a Kykeon coding agent (`codex`, `claude`, `grok`,
+`mini-soma-agent`, or `pi`, `opencode`, `prime`, `muse`) in the same
+offline guest, with the builder overlay under its tools. The agent gets the task
+and a pointer to `/opt/soma-builder/AGENTS.md` (from
+[toolchain/AGENTS.md](toolchain/AGENTS.md)), which explains how to check
+and build here. Its model calls go through Kykeon's host broker, and the guest
+reaches nothing else. The agent edits, runs `soma check`, and finishes with
+`soma build main.soma`. When the guest exits, the whole workspace comes back:
+
+- `OUT/workspace/`: the edited project (the original is not changed)
+- `OUT/main.hvt`: the image the agent built
+- `OUT/agent.log`: the agent's console
+
+`--boot` then boots `OUT/main.hvt` in its own unikernel. It uses
+`solo5-hvt`, or `solo5-vmnet` when the image has a network device, and
+prints the console. The agent cannot boot the image inside its own guest.
+
+When `KYKEON` is a worktree, `build-app` adds its run token to the broker of
+the main checkout (`../kykeon/build`) instead of starting a second broker.
+A second broker would replace the one that running agents depend on. Set
+`KYKEON_BROKER_HOME` to choose another broker.
+
+### Test the loop
+
+```sh
+scripts/test-agents                                       # codex claude grok mini-soma-agent
+scripts/test-agents --app counter claude                  # one agent, one app
+```
+
+For each agent and app, `test-agents` runs `build-app --agent` on a copy of
+a fixture and checks the result outside the agent's guest:
+
+- **hello:** the task names a phrase that changes on every run. The
+  returned image must boot under `solo5-hvt` and print that phrase.
+- **counter:** the task adds a `/health` endpoint and a theorem about it in
+  `web/server.exp`. A fresh guest runs `soma check web/server.soma` on the
+  returned workspace. The returned image then boots under `solo5-vmnet`.
+  The host gets `/health` (must be 200 `ok`) and `/?count=41` (must still
+  set `count=41`).
+
+Each run's agent log, workspace, image and boot console are kept in
+`_build/test-agents/RUN/AGENT-APP`.
+
+On 2026-12-06 every run passed. With Kykeon `844a23b` and Soma `c893613`,
+Codex, Claude, Grok and mini-soma-agent passed both apps. pi (on ChatGPT),
+opencode, prime and muse passed hello. Most runs took 30 to 150 s. Claude's
+counter runs took 5 to 13 minutes, because it checks its own work
+at length. Agora gives a guest 240 s, so allow more time for a turn like that.
+
 ## Make the overlay
 
 ```sh
@@ -68,7 +124,21 @@ trixie arm64), kept as `soma-builder-tc` between runs:
   already be configured. Add a fixture of that kind and rerun
   `scripts/toolchain`.
 - **Kykeon without `#!` scripts.** Solo5's toolchain and the guest's `soma`
-  are shell scripts. Build the Kykeon guest from local `main` at commit
-  `61ae727` or later. Set `KYKEON_IMAGE` to select that built image.
+  are shell scripts. Kykeon's dummy shell runs them from commit `61ae727`
+  on, so build the Kykeon guest from `main` at that commit or later and set
+  `KYKEON_IMAGE` to the built image. Agents whose commands go through bash
+  (Codex, Claude, mini-soma-agent) are not affected, because bash runs a
+  script itself when the kernel won't.
 - **Workspace limits.** Kykeon's workspace protocol carries files of at
-  most 8 MiB and 48 MiB in all.
+  most 8 MiB and 48 MiB in all. The image comes back through it, so an image
+  over 8 MiB does not come back. The counter's image is 7.7 MiB.
+- **The model provider.** Agents reach their models only through Kykeon's
+  broker, which uses the host's logins. A refused or rate-limited login shows
+  up as an agent run with no image; its reason is in `OUT/agent.log`. For
+  example, pi on the Anthropic route got `429 rate_limit_error`, and
+  `KYKEON_PI_PROVIDER=chatgpt` worked.
+- **Agora markets.** Agora launches each guest with its worker's
+  environment. Setting `KYKEON_ROOTFS_DIR` to this `_build/overlay` gives
+  every guest the builder. That variable needs Kykeon's `soma-builder-agents`
+  branch (`844a23b`). The market's agents then need the guide in their
+  prompts, or a request that points them at `/opt/soma-builder/AGENTS.md`.
