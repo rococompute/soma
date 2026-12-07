@@ -29,8 +29,10 @@ with path.with_name(path.name + ".lock").open("a") as lock:
         sys.exit("preview already running for this endpoint file")
     path.unlink(missing_ok=True)
     # Only the named HTTP service is published. The operator controls its image.
+    pool = Path("/Library/Application Support/Solo5Compute")
+    tender = str(pool / "solo5-hvt") if pool.is_dir() else os.environ.get("KYKEON_HVT", "solo5-hvt")
     child = subprocess.Popen([os.environ.get("KYKEON_VMNET", "solo5-vmnet"),
-                              "--no-dns", f"--serve-tcp={args.port}", "--", "solo5-hvt", "--mem=256", "--", str(args.image)],
+                              "--no-dns", f"--serve-tcp={args.port}", "--", tender, "--mem=" + os.environ.get("SOMA_APP_MEMORY_MIB", "256"), "--", str(args.image)],
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                              errors="replace", start_new_session=True)
     def stop(*_):
