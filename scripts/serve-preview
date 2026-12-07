@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""Boot a networked HVT and publish its HTTP endpoint while it is running."""
+import argparse
+import fcntl
+import ipaddress
+import os
+from pathlib import Path
+import re
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("image", type=Path)
+parser.add_argument("--endpoint-file", required=True, type=Path)
+parser.add_argument("--port", default=8080, type=int)
+args = parser.parse_args()
+if not 1 <= args.port <= 65535:
+    parser.error("port must be in 1..65535")
+path = args.endpoint_file
+with path.with_name(path.name + ".lock").open("a") as lock:
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit("preview already running for this endpoint file")
+    path.unlink(missing_ok=True)
+    # Only the named HTTP service is published. The operator controls its image.
+    child = subprocess.Popen([os.environ.get("KYKEON_VMNET", "solo5-vmnet"),
+                              "--no-dns", f"--serve-tcp={args.port}", "--", "solo5-hvt", "--mem=256", "--", str(args.image)],
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                             errors="replace", start_new_session=True)
+    def stop(*_):
+        if child.poll() is None:
+            os.killpg(child.pid, signal.SIGTERM)
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    timer = threading.Timer(45, stop)
+    timer.start()
+    host = None
+    try:
+        for line in child.stdout:
+            print(line, end="", flush=True)
+            match = re.search(r"Lease obtained! IP: ([0-9.]+)", line)
+            if match and host is None:
+                host = str(ipaddress.IPv4Address(match[1]))
+                while child.poll() is None:
+                    try:
+                        with socket.create_connection((host, args.port), timeout=0.25):
+                            break
+                    except OSError:
+                        time.sleep(0.1)
+                else:
+                    break
+                with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as tmp:
+                    tmp.write(f"{host}:{args.port}\n")
+                os.replace(tmp.name, path)
+                timer.cancel()
+                print(f"Preview ready at http://{host}:{args.port}/", flush=True)
+        sys.exit(child.wait() or (0 if path.exists() else 1))
+    finally:
+        timer.cancel()
+        stop()
+        child.wait()
+        path.unlink(missing_ok=True)

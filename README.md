@@ -142,3 +142,30 @@ trixie arm64), kept as `soma-builder-tc` between runs:
   every guest the builder. That variable needs Kykeon's `soma-builder-agents`
   branch (`844a23b`). The market's agents then need the guide in their
   prompts, or a request that points them at `/opt/soma-builder/AGENTS.md`.
+
+### Browser QA
+
+`scripts/serve-preview IMAGE --endpoint-file FILE` runs a built HTTP HVT
+until stopped and publishes its vmnet IPv4 address and port once the service
+accepts connections. The default port is 8080. The preview guest uses a
+server-only egress rule. Set `KYKEON_VMNET` to the rebuilt solo5-vmnet
+binary and put solo5-hvt on PATH. Give a standalone builder agent the same
+preview with `scripts/build-app PROJECT --agent NAME --task TASK --browser-preview IPv4:PORT`.
+
+With the counter fixture built, `scripts/test-browser-preview` exercises
+two Kykeon shell guests, their two Chromium guests, and one counter HVT.
+Each guest authenticates to its own Pantheon fixture inbox, exchanges the CDP
+address through that inbox, and checks that the other guest's browser refuses
+its connection. Both then click the counter in their own browser.
+This test requires the CDP-enabled browser HVT, its rootfs, Zig, Cargo and the Rust `aarch64-unknown-linux-musl` target.
+It runs locally without creating a Pantheon market or using model credentials.
+
+From the workspace containing the sibling checkouts, a local test using
+a separately linked CDP browser image can be repeated with:
+
+```sh
+PATH="$HOME/.opam/kykeon/bin:$PATH" \
+KYKEON_VMNET="$PWD/solo5-mac/solo5/tenders/vmnet/solo5-vmnet" \
+BROWSER_IMAGE="$PWD/unikernel-browser/_build/browser-qa.hvt" \
+soma-builder/scripts/test-browser-preview
+```
