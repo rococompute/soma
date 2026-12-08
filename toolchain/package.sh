@@ -69,7 +69,12 @@ for p in $programs; do copy_runtime "$p"; done
 # gcc's own programs, specs, crt objects, headers and libgcc
 copy /usr/lib/gcc /usr/libexec/gcc 2>/dev/null || copy /usr/lib/gcc
 copy /usr/include /usr/lib/aarch64-linux-gnu/crt1.o /usr/lib/aarch64-linux-gnu/crti.o \
-  /usr/lib/aarch64-linux-gnu/crtn.o
+  /usr/lib/aarch64-linux-gnu/crtn.o /usr/lib/aarch64-linux-gnu/Scrt1.o \
+  /usr/lib/aarch64-linux-gnu/libc.so /usr/lib/aarch64-linux-gnu/libc_nonshared.a
+copy_runtime /usr/lib/aarch64-linux-gnu/libgcc_s.so.1
+# Debian's multiarch asm headers link into the linux-libc-dev UAPI tree.
+if [ -d /usr/lib/linux/uapi ]; then copy /usr/lib/linux/uapi; fi
+test -r "$out/usr/include/$(gcc -print-multiarch)/asm/socket.h"
 gcc_triple_bin=$(ls -d /usr/bin/aarch64-linux-gnu-* 2>/dev/null || true)
 for p in $gcc_triple_bin; do copy "$p" "$(readlink -f "$p")"; done
 
