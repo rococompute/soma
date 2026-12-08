@@ -122,6 +122,7 @@ def boot(image, timeout):
     """Boot IMAGE in its own Solo5 unikernel and return (status, console)."""
     pool = Path("/Library/Application Support/Solo5Compute")
     tender = str(pool / "solo5-hvt") if pool.is_dir() else shutil.which(os.environ.get("KYKEON_HVT", "solo5-hvt"))
+    tender = os.environ.get("AGORA_COMPUTE_HVT", tender)
     if not tender:
         sys.exit("build-app: --boot needs solo5-hvt on PATH (the kykeon or mirage-hvf opam switch's bin)")
     argv = [tender, "--mem=" + os.environ.get("SOMA_APP_MEMORY_MIB", "256"), "--", str(image)]
