@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import runpy
+import shutil
 import secrets
 import socket
 import subprocess
@@ -31,6 +32,15 @@ with tempfile.TemporaryDirectory() as directory:
     subprocess.run(["zig", "cc", "-target", "aarch64-linux-musl", "-static", "-Os",
                     "-Wl,--image-base=0x400000", root / "scripts/tests/peer-browser.c",
                     "-o", overlay / "usr/bin/check-peer"], check=True)
+    target = "aarch64-unknown-linux-musl"
+    artifacts = endpoint.parent / "cargo"
+    subprocess.run(["cargo", "build", "--locked", "--release", "--target", target],
+                   cwd=root / "scripts/tests/counter-cdp",
+                   env=dict(env, CARGO_TARGET_DIR=str(artifacts),
+                            CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER="rust-lld",
+                            RUSTFLAGS="-C linker-flavor=ld.lld -C relocation-model=static -C link-arg=--image-base=0x400000"),
+                   check=True)
+    shutil.copy2(artifacts / target / "release/counter-cdp", overlay / "usr/bin/counter-cdp")
     for i in range(2):
         token = secrets.token_hex(32)
         participant = endpoint.parent / str(i)
@@ -76,12 +86,11 @@ with tempfile.TemporaryDirectory() as directory:
                     raise RuntimeError("preview unavailable\n" + log.read()[-1500:])
                 time.sleep(0.1)
             def exercise(index):
-                command = ("pantheon-inbox status && browser && browser-qa open && browser-qa eval document.title && "
-                           "printf '{\"uri\":\"%s\"}' \"$(browser)\" > /tmp/reply && "
+                command = ("pantheon-inbox status && browser > /tmp/cdp && cat /tmp/cdp && "
+                           'counter-cdp "$(cat /tmp/cdp)" && '
+                           "printf '{\"uri\":\"%s\"}' \"$(cat /tmp/cdp)\" > /tmp/reply && "
                            "pantheon-inbox reply 1-ab /tmp/reply && pantheon-inbox status > /tmp/peer && "
-                           "check-peer < /tmp/peer && "
-                           "browser-qa eval 'document.querySelector(\"a\").click()' && "
-                           "browser-qa eval 'document.querySelector(\"h1\").textContent'")
+                           "check-peer < /tmp/peer")
                 run = subprocess.run([kykeon / "scripts/agent.sh", "sh", "--browser-preview",
                                       endpoint.read_text().strip(), "--browser-log-dir", endpoint.parent / str(index) / "browsers",
                                       "--rootfs-dir", overlay, "--pantheon-inbox",
@@ -91,7 +100,7 @@ with tempfile.TemporaryDirectory() as directory:
                                      text=True, errors="replace", timeout=150)
                 out = run.stdout + run.stderr
                 uri = re.search(r"ws://[\d.]+:\d+/devtools/browser/[\da-f-]+", out)
-                evidence = [f"participant qa-{index}", "peer browser denied", '"Counter"', '"Count: 1"',
+                evidence = [f"participant qa-{index}", "peer browser denied", "Counter", "Count: 1",
                             "agent exited with status 0"]
                 if run.returncode or not uri or any(marker not in out for marker in evidence):
                     raise RuntimeError(f"participant {index} did not complete the counter interaction\n{out[-4500:]}")

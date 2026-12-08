@@ -209,7 +209,7 @@ def main():
         console, args = "screen", ["-c", command]
     else:
         # The guide goes first, so the task's own last words end the prompt.
-        qa = (" Use browser-qa open and browser-qa eval EXPRESSION to test the assigned running preview."
+        qa = (" Run browser for the CDP WebSocket endpoint. Connect from this guest and open $BROWSER_PREVIEW_URL in a page target."
               if options.browser_preview else "")
         console, args = "raw", headless[options.agent](f"{guide}{qa} Your task: {options.task.strip()}")
     argv = [str(agent), options.agent, "--console", console, "--stdin-null", "--timeout", str(options.timeout),
