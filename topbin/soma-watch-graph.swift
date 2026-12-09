@@ -47,6 +47,33 @@ private struct GraphFeed: Decodable {
 }
 
 #if !SOMA_WIDGET_EXTENSION
+import WatchKit
+
+private struct GraphHoldFeedback: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var holds = 0
+
+    func body(content: Content) -> some View {
+        if SomaGraphModel.holdFeedback {
+            content
+                .keyframeAnimator(initialValue: CGFloat(1), trigger: holds) { [reduceMotion] graph, scale in
+                    graph.scaleEffect(reduceMotion ? 1 : scale)
+                } keyframes: { _ in
+                    CubicKeyframe(0.92, duration: 0.14, startVelocity: 0, endVelocity: 0)
+                    CubicKeyframe(1.04, duration: 0.22, startVelocity: 0, endVelocity: 0)
+                    CubicKeyframe(1, duration: 0.16, startVelocity: 0, endVelocity: 0)
+                }
+                .contentShape(Rectangle())
+                .simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in
+                    WKInterfaceDevice.current().play(.click)
+                    holds += 1
+                })
+        } else {
+            content
+        }
+    }
+}
+
 private struct GraphDrawing: View {
     let nodes: [GraphFeed.Node]
     let edges: [GraphFeed.Edge]?
@@ -141,6 +168,7 @@ struct SomaGraphView: View {
         VStack(spacing: 1) {
             if let feed {
                 let graph = GraphDrawing(nodes: feed.nodes, edges: feed.edges, labels: labels)
+                    .modifier(GraphHoldFeedback())
                 if hasLabelAction {
                     graph.contentShape(Rectangle()).onTapGesture(count: 2, perform: toggle)
                 } else {

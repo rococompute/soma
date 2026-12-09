@@ -78,6 +78,11 @@ Record family_graph_app := FamilyGraphApp {
   metric_layout : face_layout metric_format
 }.
 
+(** Opt in to a haptic and a brief scale animation on a sustained graph press. *)
+Inductive hold_feedback_graph :=
+| GraphHoldFeedback (graph : graph_app)
+| FamilyGraphHoldFeedback (graph : family_graph_app).
+
 (** A controlled text field. The simulator calls [text_update] with the
     edited text and current model for each change. The backend lowers these
     functions directly and supports records of UTF-8 strings. *)

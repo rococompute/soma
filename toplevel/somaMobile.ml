@@ -416,6 +416,7 @@ let build ~source ~vo_file =
       let graph_app = Nametab.global (Libnames.qualid_of_string "Soma.Mobile.graph_app") in
       let family_face = Nametab.global (Libnames.qualid_of_string "Soma.Mobile.family_complication_app") in
       let family_graph = Nametab.global (Libnames.qualid_of_string "Soma.Mobile.family_graph_app") in
+      let feedback_graph = Nametab.global (Libnames.qualid_of_string "Soma.Mobile.hold_feedback_graph") in
       let is i name = GlobRef.CanOrd.equal name (GlobRef.IndRef i) in
       let face_source = ref None in
       let html = ref None in
@@ -424,13 +425,19 @@ let build ~source ~vo_file =
           let sigma, term = Evd.fresh_global env (Evd.from_env env) ref_ in
           let ty = Retyping.get_type_of env sigma term in
           Some (swift (EConstr.to_constr sigma (Vnorm.cbv_vm env sigma term ty)))
-        | Constr.Ind (i, _) when is i graph_app || is i family_graph ->
+        | Constr.Ind (i, _) when is i graph_app || is i family_graph || is i feedback_graph ->
           let sigma, term = Evd.fresh_global env (Evd.from_env env) ref_ in
           let normalize t = EConstr.to_constr sigma
             (Vnorm.cbv_vm env sigma t (Retyping.get_type_of env sigma t)) in
           let bool t = match constructor t with
             | 1, [] -> "true" | 2, [] -> "false" | _ -> error "expected a boolean" in
-          let base, layout = unwrap_face (is i family_graph) (normalize term) in
+          let graph = normalize term in
+          let graph, family = if is i feedback_graph then match constructor graph with
+            | 1, [graph] -> graph, false
+            | 2, [graph] -> graph, true
+            | _ -> error "expected a graph with hold feedback"
+            else graph, is i family_graph in
+          let base, layout = unwrap_face family graph in
           let format term = match constructor term with
             | 1, [prefix;suffix] -> caption prefix ^ " + value + " ^ caption suffix
             | _ -> error "expected a MetricFormat" in
@@ -446,10 +453,11 @@ let build ~source ~vo_file =
     static func layout(_ value: String) -> SomaFaceLayout { %s }
     static let metric = %s
     static let faceTitle = %s
+    static let holdFeedback = %s
     static let initialLabels = %s
     static func primaryAction(_ labels: Bool) -> Bool { labels ? %s : %s }
 }
-|} (caption title) layout (caption metric) (caption face) (bool initial) (apply "true") (apply "false"));
+|} (caption title) layout (caption metric) (caption face) (string_of_bool (is i feedback_graph)) (bool initial) (apply "true") (apply "false"));
              Some "// soma-requires: watch-graph\nimport SwiftUI\n@main struct SomaApp: App { var body: some Scene { WindowGroup { SomaGraphView() } } }\n"
            | _ -> error "expected a Mobile.graph_app")
         | Constr.Ind (i, _) when is i face_app || is i family_face ->
