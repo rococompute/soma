@@ -318,6 +318,23 @@ struct MobileScreen: View {
 }
 |} support file_case records declarations key (emit initial) send_file view font_init (if Option.is_some portable then "NavigationStack { MobileScreen(store: store) }" else "MobileScreen(store: store)")
 
+let face_layout format layout =
+  let optional render term = match constructor term with
+    | 1, [_; v] -> render v | 2, [_] -> "nil" | _ -> error "expected an optional face layout" in
+  let rectangle term = match constructor term with
+    | 1, [_;_;label;value] -> "(" ^ caption label ^ ", " ^ format value ^ ")"
+    | _ -> error "expected a rectangular face label and value" in
+  match constructor layout with
+  | 1, [_;inline;circular;rectangular] ->
+    Printf.sprintf "SomaFaceLayout(inline: %s, circular: %s, rectangular: %s)"
+      (optional format inline) (optional format circular) (optional rectangle rectangular)
+  | _ -> error "expected a FaceLayout"
+
+let unwrap_face wrapped term =
+  if not wrapped then term, None else match constructor term with
+    | 1, [base;layout] -> base, Some layout
+    | _ -> error "expected an application with complication layouts"
+
 let build ~source ~vo_file =
   let library = DirPath.make (List.rev_map Id.of_string ["Soma"; "Mobile"]) in
   let main = Libnames.qualid_of_ident (Id.of_string "main") in
@@ -334,6 +351,9 @@ let build ~source ~vo_file =
       let portable = Nametab.global (Libnames.qualid_of_string "Soma.Mobile.portable_app") in
       let face_app = Nametab.global (Libnames.qualid_of_string "Soma.Mobile.complication_app") in
       let graph_app = Nametab.global (Libnames.qualid_of_string "Soma.Mobile.graph_app") in
+      let family_face = Nametab.global (Libnames.qualid_of_string "Soma.Mobile.family_complication_app") in
+      let family_graph = Nametab.global (Libnames.qualid_of_string "Soma.Mobile.family_graph_app") in
+      let is i name = GlobRef.CanOrd.equal name (GlobRef.IndRef i) in
       let face_source = ref None in
       let html = ref None in
       let source = match Constr.kind head with
@@ -341,13 +361,18 @@ let build ~source ~vo_file =
           let sigma, term = Evd.fresh_global env (Evd.from_env env) ref_ in
           let ty = Retyping.get_type_of env sigma term in
           Some (swift (EConstr.to_constr sigma (Vnorm.cbv_vm env sigma term ty)))
-        | Constr.Ind (i, _) when GlobRef.CanOrd.equal graph_app (GlobRef.IndRef i) ->
+        | Constr.Ind (i, _) when is i graph_app || is i family_graph ->
           let sigma, term = Evd.fresh_global env (Evd.from_env env) ref_ in
           let normalize t = EConstr.to_constr sigma
             (Vnorm.cbv_vm env sigma t (Retyping.get_type_of env sigma t)) in
           let bool t = match constructor t with
             | 1, [] -> "true" | 2, [] -> "false" | _ -> error "expected a boolean" in
-          (match constructor (normalize term) with
+          let base, layout = unwrap_face (is i family_graph) (normalize term) in
+          let format term = match constructor term with
+            | 1, [prefix;suffix] -> caption prefix ^ " + value + " ^ caption suffix
+            | _ -> error "expected a MetricFormat" in
+          let layout = Option.fold ~none:"SomaFaceLayout()" ~some:(face_layout format) layout in
+          (match constructor base with
            | 1, [title; metric; face; initial; action] ->
              let apply name =
                let value = Nametab.global (Libnames.qualid_of_string ("Corelib.Init.Datatypes." ^ name)) in
@@ -355,26 +380,34 @@ let build ~source ~vo_file =
                bool (normalize (EConstr.mkApp (EConstr.of_constr action, [|arg|]))) in
              face_source := Some (Printf.sprintf {|enum SomaGraphModel {
     static let title = %s
+    static func layout(_ value: String) -> SomaFaceLayout { %s }
     static let metric = %s
     static let faceTitle = %s
     static let initialLabels = %s
     static func primaryAction(_ labels: Bool) -> Bool { labels ? %s : %s }
 }
-|} (caption title) (caption metric) (caption face) (bool initial) (apply "true") (apply "false"));
+|} (caption title) layout (caption metric) (caption face) (bool initial) (apply "true") (apply "false"));
              Some "// soma-requires: watch-graph\nimport SwiftUI\n@main struct SomaApp: App { var body: some Scene { WindowGroup { SomaGraphView() } } }\n"
            | _ -> error "expected a Mobile.graph_app")
-        | Constr.Ind (i, _) when GlobRef.CanOrd.equal face_app (GlobRef.IndRef i) ->
+        | Constr.Ind (i, _) when is i face_app || is i family_face ->
           let sigma, term = Evd.fresh_global env (Evd.from_env env) ref_ in
           let ty = Retyping.get_type_of env sigma term in
-          (match constructor (EConstr.to_constr sigma (Vnorm.cbv_vm env sigma term ty)) with
+          let base, layout = unwrap_face (is i family_face) (EConstr.to_constr sigma (Vnorm.cbv_vm env sigma term ty)) in
+          (match constructor base with
            | 1, [app; title; values] ->
              let values = list caption values in
              let source = swift ~face:values app in
              let first = match constructor app with
                | 1, [first; _] -> index first | _ -> error "expected a Mobile.app" in
+             let layout = match layout with
+               | None -> "static func layout(_ index: Int) -> SomaFaceLayout { SomaFaceLayout() }"
+               | Some rows ->
+                 let rows = list (face_layout caption) rows in
+                 if List.length rows <> List.length values then error "expected one face layout per screen";
+                 "static let layouts = [" ^ String.concat ", " rows ^ "]\n    static func layout(_ index: Int) -> SomaFaceLayout { layouts[index] }" in
              face_source := Some (Printf.sprintf
-               "enum SomaFaceModel {\n    static let title = %s\n    static let initial = %d\n    static let values: [String] = [%s]\n}\n"
-               (caption title) first (String.concat ", " values));
+               "enum SomaFaceModel {\n    static let title = %s\n    static let initial = %d\n    static let values: [String] = [%s]\n    %s\n}\n"
+               (caption title) first (String.concat ", " values) layout);
              Some source
            | _ -> error "expected a Mobile.complication_app")
         | Constr.Ind (i, _) when GlobRef.CanOrd.equal text (GlobRef.IndRef i) ->

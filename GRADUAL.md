@@ -3551,3 +3551,30 @@ The app and widget each GET a version-1 JSON document. For example:
 The feed owns the layout. Positions use the same unit on each axis, node IDs are
 unique, and each non-null parent names another node. The widget reads the integer
 named by `metric`. Failed requests display an unavailable state.
+
+### Shared screen and action styles
+
+Use `ScreenPalette background text accent child` with the same `ColorToken`
+and `Typography (TextRole ...)` declarations on iOS and watchOS. Share these
+declarations by importing a Soma module. `BundledFont` takes an asset path
+relative to the application source and the font's PostScript name. Both native
+packagers add the font resource and register it at launch.
+
+`LeadingColumn spacing padding children` lays out a leading-aligned column.
+`HorizontalDivider ink thickness` separates its sections. An `ActionRow`
+takes a label, normal and pressed variants, and a model update. Its label wraps
+and its entire width is tappable. See `examples/example_files/watch_styles`
+for a palette module and a screen that builds for both platforms.
+
+### Complication families
+
+`make_family_complication_app` extends `make_complication_app` with a final
+function from the same model to `FaceLayout inline circular rectangular`.
+The first two fields take optional strings. The third takes an optional
+(label, value) pair. Supply `None` for any family to use the summary string.
+WidgetKit supplies the face's colors and rendering mode.
+
+A graph app can use `FamilyGraphApp graph layout` with `MetricFormat prefix
+suffix` in place of each value. For example, the inline slot can show
+“Agents: 3”, the circular slot “3”, and the rectangular slot “Running agents”
+above “3”. Each reads the same timeline entry.

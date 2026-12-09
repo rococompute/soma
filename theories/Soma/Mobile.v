@@ -52,6 +52,32 @@ Record graph_app := GraphApp {
   graph_action : bool -> bool
 }.
 
+(** Omitted families use the original summary. Rectangular slots have a
+    caption and a value; inline and circular slots each have one value. *)
+Record face_layout (A : Type) := FaceLayout {
+  inline_face : option A;
+  circular_face : option A;
+  rectangular_face : option (string * A)
+}.
+Arguments FaceLayout {A} _ _ _.
+Record family_complication_app := FamilyComplicationApp {
+  family_application : complication_app;
+  family_screens : list (face_layout string)
+}.
+Definition make_family_complication_app {S A : Type}
+  (equal : forall x y : S, {x = y} + {x <> y})
+  (models : list S) (start : S) (update : A -> S -> S)
+  (view : S -> list (control A)) (title : string) (summary : S -> string)
+  (layout : S -> face_layout string) :=
+  FamilyComplicationApp (make_complication_app equal models start update view title summary)
+    (map layout models).
+
+Record metric_format := MetricFormat { metric_prefix : string; metric_suffix : string }.
+Record family_graph_app := FamilyGraphApp {
+  family_graph : graph_app;
+  metric_layout : face_layout metric_format
+}.
+
 (** A controlled text field. The simulator calls [text_update] with the
     edited text and current model for each change. The backend lowers these
     functions directly and supports records of UTF-8 strings. *)

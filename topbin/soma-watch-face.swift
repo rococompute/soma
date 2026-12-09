@@ -29,16 +29,16 @@ enum SomaFace {
 #if SOMA_WIDGET_EXTENSION
 struct FaceEntry: TimelineEntry {
     let date = Date()
-    let value: String
+    let screen: Int
 }
 
 struct FaceProvider: TimelineProvider {
     func placeholder(in context: Context) -> FaceEntry {
-        FaceEntry(value: SomaFaceModel.values[SomaFaceModel.initial])
+        FaceEntry(screen: SomaFaceModel.initial)
     }
 
     func getSnapshot(in context: Context, completion: @escaping (FaceEntry) -> Void) {
-        completion(FaceEntry(value: SomaFaceModel.values[SomaFace.screen]))
+        completion(FaceEntry(screen: SomaFace.screen))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<FaceEntry>) -> Void) {
@@ -49,7 +49,7 @@ struct FaceProvider: TimelineProvider {
 @main struct SomaComplication: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: SomaFace.kind, provider: FaceProvider()) { entry in
-            Text(verbatim: entry.value)
+            SomaFamilyFace(summary: SomaFaceModel.values[entry.screen], layout: SomaFaceModel.layout(entry.screen))
                 .containerBackground(.clear, for: .widget)
         }
         .configurationDisplayName(Text(verbatim: SomaFaceModel.title))

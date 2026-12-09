@@ -98,6 +98,7 @@ def watch_project(project, swift, identifier, privacy, simulator, feed_url=None)
         shutil.copyfile(face, shared / "Model.swift")
         runtime = "soma-watch-graph.swift" if feed_url else "soma-watch-face.swift"
         shutil.copyfile(Path(__file__).with_name(runtime), shared / "Widget.swift")
+        shutil.copyfile(Path(__file__).with_name("soma-watch-layout.swift"), shared / "Layout.swift")
         group = "group." + identifier
         extension = target("SomaWidget", "app-extension", identifier + ".widget", ["Face"],
                            dict(CFBundleDisplayName=swift.stem,

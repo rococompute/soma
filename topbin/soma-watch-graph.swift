@@ -148,7 +148,8 @@ private struct MetricProvider: TimelineProvider {
 @main struct SomaGraphMetric: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "SomaGraphMetric", provider: MetricProvider()) { entry in
-            Text(verbatim: entry.value.map(String.init) ?? "—")
+            let value = entry.value.map(String.init) ?? "—"
+            SomaFamilyFace(summary: value, layout: SomaGraphModel.layout(value))
                 .accessibilityLabel(Text(verbatim: SomaGraphModel.faceTitle))
                 .accessibilityValue(Text(verbatim: entry.value.map(String.init) ?? "Unavailable"))
                 .containerBackground(.clear, for: .widget)
