@@ -1,4 +1,5 @@
-Require Import Mobile Palette.
+Require Import Mobile.
+Import Palette.
 
 Record model := Model { heading : string }.
 main := LiveApp (Model "Choose an action") None

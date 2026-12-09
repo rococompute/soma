@@ -30,4 +30,20 @@ url=https://example.test/graph
 for bundle in "$work/graph.app" "$work/graph.app/PlugIns/SomaWidget.appex"; do
     test "$(plutil -extract SomaGraphURL raw "$bundle/Info.plist")" = "$url"
 done
+styles=$examples/watch_styles
+for platform in ios watch; do
+    "$soma" "$platform" "$styles/watch_styles.soma" --output "$work/styles-$platform.app"
+    cmp "$styles/UbuntuMono-B.ttf" "$work/styles-$platform.app"/soma*.ttf
+done
+mkdir "$work/missing"
+cp "$styles"/*.soma "$work/missing"
+if "$soma" watch "$work/missing/watch_styles.soma" --output "$work/missing.app" >"$work/error" 2>&1; then
+    echo 'accepted a missing bundled font' >&2; exit 1
+fi
+grep -Fq 'missing font asset: UbuntuMono-B.ttf' "$work/error"
+sed -e 's/make_complication_app/make_family_complication_app/' \
+    -e 's/(fun n => to_string n)\./(fun n => to_string n) (fun n => FaceLayout (Some "Count") (Some (to_string n)) (Some ("Count", to_string n)))./' \
+    "$examples/watch_counter/watch_counter.soma" > "$work/family.soma"
+"$soma" watch "$work/family.soma" --output "$work/family.app"
+test -x "$work/family.app/PlugIns/SomaWidget.appex/SomaWidget"
 echo 'Watch app and optional complication packaging checks passed'
