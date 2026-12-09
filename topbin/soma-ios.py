@@ -99,12 +99,18 @@ def watch_project(project, swift, identifier, privacy, simulator, feed_url=None)
         runtime = "soma-watch-graph.swift" if feed_url else "soma-watch-face.swift"
         if face.read_text().startswith("// soma-live-snapshot\n"):
             runtime = "soma-watch-live.swift"
+            if "// soma-navigation" in swift.read_text().splitlines():
+                scheme = "soma-" + identifier.lower()
+                props["CFBundleURLTypes"] = [dict(CFBundleURLName=identifier, CFBundleTypeRole="Viewer", CFBundleURLSchemes=[scheme])]
+                props["SomaNavigationScheme"] = scheme
         shutil.copyfile(Path(__file__).with_name(runtime), shared / "Widget.swift")
         shutil.copyfile(Path(__file__).with_name("soma-watch-layout.swift"), shared / "Layout.swift")
         group = "group." + identifier
         extension = target("SomaWidget", "app-extension", identifier + ".widget", ["Face"],
                            dict(CFBundleDisplayName=swift.stem,
                                 NSExtension={"NSExtensionPointIdentifier": "com.apple.widgetkit-extension"}))
+        if "SomaNavigationScheme" in props:
+            extension["info"]["properties"]["SomaNavigationScheme"] = props["SomaNavigationScheme"]
         if feed_url:
             for properties in (props, extension["info"]["properties"]):
                 properties.update(privacy, SomaGraphURL=feed_url)

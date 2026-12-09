@@ -114,6 +114,17 @@ Record action_appearance := ActionAppearance {
 Inductive keyboard := PlainText | EmailAddress | WebAddress | Numeric.
 Record route (P : Type) := Route { route_name : string }.
 Arguments Route {P} _.
+(** Named watch destinations use a stable wire representation for links and restoration.
+    The validator runs before decoding data from outside the app. *)
+Record watch_route (P : Type) := WatchRoute {
+  watch_name : string; encode_parameter : P -> string;
+  valid_parameter : string -> bool; decode_parameter : string -> P
+}.
+Arguments WatchRoute {P} _ _ _ _.
+Record location := Location { location_name : string; location_parameter : string }.
+Definition locate {P} (r : watch_route P) (p : P) :=
+  Location (watch_name P r) (encode_parameter P r p).
+Inductive navigation := Stay | Push (target : location) | Pop | ReturnToRoot.
 (** Icons use a shared SVG viewBox of 24 by 24 and a filled polygon. *)
 Record point := Point { px : nat; py : nat }.
 Record icon := Icon { outline : list point }.
@@ -161,7 +172,15 @@ Inductive widget (M : Type) :=
 | ActionStates (appearance : action_appearance) (enabled : M -> bool)
     (operation_name : string) (child : widget M)
 | ScreenPalette (background text accent : color_token) (child : widget M)
-| ActionRow (title : string) (normal pressed : variant) (change : M -> M).
+| ActionRow (title : string) (normal pressed : variant) (change : M -> M)
+| Destination (P : Type) (target : watch_route P) (screen : P -> widget M) (child : widget M)
+| RouteLink (title : string) (target : M -> location)
+| RestoreNavigation (key : string) (child : widget M)
+| AfterSuccess (navigate : M -> navigation) (request : widget M).
+Arguments Destination {M P} _ _ _.
+Arguments RouteLink {M} _ _.
+Arguments RestoreNavigation {M} _ _.
+Arguments AfterSuccess {M} _ _.
 Arguments Readout {M} _.
 Arguments Entry {M} _ _ _.
 Arguments Press {M} _ _.
@@ -182,10 +201,14 @@ Record live_app (M : Type) := LiveApp {
 }.
 Arguments LiveApp {M} _ _ _.
 
-Record display_snapshot := DisplaySnapshot {
+Record display_snapshot := SnapshotWithTarget {
   snapshot_summary : string;
-  snapshot_layout : face_layout string
+  snapshot_layout : face_layout string;
+  snapshot_target : option location
 }.
+Definition DisplaySnapshot summary layout := SnapshotWithTarget summary layout None.
+Definition linked_snapshot {P} summary layout (r : watch_route P) (p : P) :=
+  SnapshotWithTarget summary layout (Some (locate r p)).
 Record live_complication_app (M : Type) := LiveComplicationApp {
   live_application : live_app M;
   live_face_title : string;

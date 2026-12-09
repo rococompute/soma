@@ -3,6 +3,19 @@ import SwiftUI
 import WidgetKit
 import OSLog
 
+struct SomaLocation: Hashable, Codable {
+    let name, parameter: String
+
+    var widgetURL: URL? {
+        guard let scheme = Bundle.main.object(forInfoDictionaryKey: "SomaNavigationScheme") as? String else { return nil }
+        var parts = URLComponents()
+        parts.scheme = scheme
+        parts.host = "route"
+        parts.queryItems = [URLQueryItem(name: "name", value: name), URLQueryItem(name: "parameter", value: parameter)]
+        return parts.url
+    }
+}
+
 struct SomaSnapshot: Codable, Equatable {
     struct Rectangle: Codable, Equatable { let label, value: String }
     struct Layout: Codable, Equatable {
@@ -11,6 +24,7 @@ struct SomaSnapshot: Codable, Equatable {
     }
     let summary: String
     let layout: Layout
+    var target: SomaLocation? = nil
 
     var faceLayout: SomaFaceLayout {
         SomaFaceLayout(inline: layout.inline, circular: layout.circular,
@@ -70,6 +84,7 @@ struct LiveProvider: TimelineProvider {
         StaticConfiguration(kind: SomaLiveFace.kind, provider: LiveProvider()) { entry in
             SomaFamilyFace(summary: entry.snapshot.summary, layout: entry.snapshot.faceLayout)
                 .containerBackground(.clear, for: .widget)
+                .widgetURL(entry.snapshot.target?.widgetURL)
         }
         .configurationDisplayName(Text(verbatim: SomaLiveModel.title))
         .description(Text("Shows the latest value from the app."))

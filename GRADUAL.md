@@ -3604,3 +3604,29 @@ styled action row, dynamic family layouts and summary fallback. Use
 project. Configure a development team that can provision the generated
 App Group for both targets. Run `dev/watch-live-test/check.sh <simulator-UDID>`
 on a booted watch simulator to exercise the host and extension.
+
+#### Navigating from a watch LiveApp
+
+Declare a stable name and a parameter codec for each screen. For example,
+`WatchRoute "editor" encode valid decode` describes an editor parameter.
+The validator receives the serialized string before the decoder runs.
+Keep the wire representation stable across releases.
+
+At the outer edge of the LiveApp view, wrap the root screen in
+`Destination editor editor_screen root_screen`. Nest additional
+`Destination` declarations there to register more screens. Every screen
+reads and updates the same model. Use `RouteLink "Edit" (fun m => locate
+editor (selection m))` to open a destination with native Back navigation.
+
+Wrap a `Get`, `Post`, or `Upload` in `AfterSuccess` to choose the next
+screen from the updated model. The projection returns `Stay`,
+`Push (locate editor parameter)`, `Pop`, or `ReturnToRoot`. A failed
+request runs its existing failure reducer and keeps the current screen.
+Return the current model from that reducer to retain all input.
+
+Use `linked_snapshot summary layout editor parameter` as a complication
+projection to open the editor directly. An unknown destination or invalid
+parameter opens the root. To remember the stack across launches, wrap the
+registered screens in `RestoreNavigation "stable-key"`. Restoration keeps
+the longest valid prefix when a destination disappears or its parameter
+changes. The LiveApp model's persistence key is configured independently.

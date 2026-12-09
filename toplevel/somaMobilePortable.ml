@@ -16,6 +16,8 @@ type output = {
   records : string;
   css_defaults : string;
   routes : string;
+  destinations : (string * string * string) list;
+  restoration : string option;
   photo : bool;
   audio : bool;
   uploads : bool;
@@ -74,7 +76,7 @@ let generate ~source ~web ~assets env model root =
     let alias="soma" ^ Digest.to_hex (Digest.string data) in
     if not (List.exists (fun (a,_,_) -> a=alias) !fonts) then fonts:=(alias,base64 data,name)::!fonts;
     alias in
-  let rec widget depth scope operation term =
+  let rec widget ?on_success depth scope operation term =
     incr seq;
     let id=match operation with None->quote ("widget-"^string_of_int !seq) | Some s->s in
     let render=widget depth scope operation in
@@ -116,7 +118,8 @@ let generate ~source ~web ~assets env model root =
       if i=9 then uploads:=true;
       if web then fn "request" [id;emit title;value url;Option.value ~default:"null" mime;Option.value ~default:"null" body;string_of_bool(i=9);change s;change f]
       else let payload=match mime,body with Some m,Some b->", payload: ."^(if i=9 then "file" else "text")^"("^b^"), mime:"^m |_->"" in
-        "Button { store.send("^value url^payload^", operation:"^id^", success:{input,state in "^call s [input;state]^"}, failure:{input,state in "^call f [input;state]^"}) } label:{Text(verbatim:"^emit title^")}.disabled(store.busy("^id^"))"
+        let navigate = Option.fold ~none:"" ~some:(fun f -> ", navigate:{state in "^value f^"}") on_success in
+        "Button { store.send("^value url^payload^", operation:"^id^navigate^", success:{input,state in "^call s [input;state]^"}, failure:{input,state in "^call f [input;state]^"}) } label:{Text(verbatim:"^emit title^")}.disabled(store.busy("^id^"))"
     | (5|6 as i),[_;xs] -> if web then wrap ("display:flex;flex-direction:"^(if i=5 then "column" else "row;flex-wrap:wrap")) (kids xs) else stack (if i=5 then "VStack" else "HStack") (kids xs)
     | 7,[_;items;r] -> if web then "group(("^value items^").map("^iv^"=>"^inner r^"))" else
       "ForEach(Array(("^value items^" as [String]).enumerated()),id:\\.offset){_,"^iv^" in "^inner r^"}"
@@ -209,9 +212,29 @@ let generate ~source ~web ~assets env model root =
         [fn "button" [emit title;event change]]
       else "Button(action:"^event change^"){Text(verbatim:"^emit title^")}.buttonStyle(MobileActionRow(normal:"^
         style normal ""^",pressed:"^style pressed ""^"))"
+    | 35,[_;title;target] when not web ->
+      "NavigationLink(value:"^value target^"){Text(verbatim:"^emit title^")}.disabled(!store.accepts("^value target^"))"
+    | 37,[_;f;request] when not web ->
+      if not (List.mem (tag request) [4;8;9]) then error "AfterSuccess expects Get, Post or Upload";
+      widget ~on_success:f depth scope operation request
     | _ -> error "unsupported portable widget" in
-  let view=widget 0 [] None root in
+  let destinations = ref [] and restoration = ref None in
+  let rec root_view t = match constructor (whd t) with
+    | 34,[_;_;route;screen;child] when not web ->
+      let name,valid,decode = match args route with
+        | [_;name;_;valid;decode] -> str name,valid,decode | _ -> error "expected WatchRoute" in
+      if name = "" || List.exists (fun (n,_,_) -> n=name) !destinations then
+        error "watch destination names must be nonempty and unique";
+      let parameter = Constr.mkRel 3 in
+      let view = widget 1 [] None (apply screen (apply decode parameter)) in
+      destinations := (name,call valid [parameter],view) :: !destinations;
+      root_view child
+    | 36,[_;key;child] when not web ->
+      if !restoration <> None || str key = "" then error "expected one nonempty navigation restoration key";
+      restoration := Some (emit key); root_view child
+    | _ -> widget 0 [] None t in
+  let view=root_view root in
   let css=Hashtbl.to_seq defaults |> List.of_seq |> List.sort compare |> List.map(fun(k,v)->k^":"^v) |> String.concat ";" in
-  { view; fonts = !fonts; records = records (); css_defaults = css;
+  { view; destinations = !destinations; restoration = !restoration; fonts = !fonts; records = records (); css_defaults = css;
     routes = String.concat ";\n" (List.rev !routes);
     photo = !photo; audio = !audio; uploads = !uploads; previews = !previews }

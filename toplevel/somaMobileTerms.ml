@@ -41,12 +41,13 @@ let string_value term =
   if not (String.is_valid_utf_8 s) then error "captions must contain valid UTF-8";
   s
 
-let caption term =
-  let s = string_value term in
+let swift_string s =
   (* Only decimal byte literals enter Swift source, including for quotes,
      interpolation, newlines and non-ASCII captions. *)
   let bytes = List.init (String.length s) (fun i -> string_of_int (Char.code s.[i])) in
   "String(decoding: [" ^ String.concat ", " bytes ^ "], as: UTF8.self)"
+
+let caption term = swift_string (string_value term)
 
 (* Lower an open term by beta-reducing transparent helpers. Keep the
    runtime input and state as variables, and recognize string operations
@@ -114,8 +115,14 @@ let model_backend ?(web=false) ?(snapshot=false) env model =
     | Constr.Construct ((i,_),_),_ when is string i ->
       if web then js_string (string_value term) else caption term
     | Constr.Construct ((i,n),_),[] when is bools i -> if n=1 then "true" else "false"
-    | Constr.Construct ((i,1),_),[summary;layout] when snapshot && is (named "Soma.Mobile.display_snapshot") i ->
-      "SomaSnapshot(summary: " ^ emit summary ^ ", layout: " ^ emit layout ^ ")"
+    | Constr.Construct ((i,1),_),[name;param] when is (named "Soma.Mobile.location") i ->
+      "SomaLocation(name:" ^ emit name ^ ", parameter:" ^ emit param ^ ")"
+    | Constr.Construct ((i,n),_),xs when is (named "Soma.Mobile.navigation") i ->
+      (match n,xs with
+       | 1,[] -> ".stay" | 2,[target] -> ".push(" ^ emit target ^ ")"
+       | 3,[] -> ".pop" | 4,[] -> ".root" | _ -> error "invalid navigation operation")
+    | Constr.Construct ((i,1),_),[summary;layout;target] when snapshot && is (named "Soma.Mobile.display_snapshot") i ->
+      "SomaSnapshot(summary: " ^ emit summary ^ ", layout: " ^ emit layout ^ ", target: " ^ emit target ^ ")"
     | Constr.Construct ((i,1),_),[_;inline;circular;rectangular] when snapshot && is (named "Soma.Mobile.face_layout") i ->
       "SomaSnapshot.Layout(inline: " ^ emit inline ^ ", circular: " ^ emit circular ^ ", rectangular: " ^ emit rectangular ^ ")"
     | Constr.Construct ((i,1),_),[_;v] when snapshot && is (core "option") i -> ".some(" ^ emit v ^ ")"
@@ -147,6 +154,12 @@ let model_backend ?(web=false) ?(snapshot=false) env model =
       (match Constr.kind (Reduction.whd_all env subject) with
        | Constr.Construct ((_,tag),_) -> emit (snd branches.(tag-1))
        | _ -> choose 0)
+    | Constr.Const (c,_),_::route::xs when List.exists (fun name ->
+        GlobRef.CanOrd.equal (named ("Soma.Mobile." ^ name)) (GlobRef.ConstRef c))
+        ["watch_name";"encode_parameter"] ->
+      let _,fields = constructor (Reduction.whd_all env route) in
+      let index = if GlobRef.CanOrd.equal (named "Soma.Mobile.watch_name") (GlobRef.ConstRef c) then 1 else 2 in
+      apply (List.nth fields index) xs
     | Constr.Const cu,xs ->
       (match Environ.constant_value_in env cu with body -> apply body xs
        | exception Environ.NotEvaluableConst _ -> error "unsupported runtime expression in mobile model")

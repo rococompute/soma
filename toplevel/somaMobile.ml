@@ -165,6 +165,18 @@ let live_swift ?portable ?projection env main =
     | Some (ui : SomaMobilePortable.output) ->
       photo := ui.photo; audio := ui.audio; upload := ui.uploads;
       ui.view, ui.fonts, ui.previews in
+  let destinations, restoration = match portable with
+    | Some ui -> ui.destinations,ui.restoration | None -> [],None in
+  let navigable = destinations <> [] || Option.is_some restoration in
+  let switches f = String.concat "\n" (List.map (fun (name,valid,screen) ->
+    "case " ^ swift_string name ^ ": " ^ f valid screen) destinations) in
+  let validation = switches (fun valid _ -> "return " ^ valid) in
+  let view = if not navigable then view else
+    "if let route { let item1 = route.parameter; switch route.name {\n" ^
+    switches (fun _ screen -> screen) ^ "\ndefault: EmptyView() } } else { " ^ view ^ " }" in
+  let window = if navigable then
+    "NavigationStack(path:$store.path) { MobileScreen(store:store).navigationDestination(for:SomaLocation.self) { route in MobileScreen(store:store, route:route) } }.onOpenURL { store.open($0) }"
+    else if Option.is_some portable then "NavigationStack { MobileScreen(store: store) }" else "MobileScreen(store: store)" in
   let records = match portable with Some ui -> ui.records | None -> nested_types () in
   let publisher, publish = match projection with
     | None -> "", ""
@@ -180,7 +192,7 @@ let live_swift ?portable ?projection env main =
         "if let bytes = " ^ alias ^ ", let provider = CGDataProvider(data: bytes as CFData), let font = CGFont(provider) { CTFontManagerRegisterGraphicsFont(font, nil) }") fonts) ^ "\n}" in
   let font_init = if fonts=[] then "" else "init() { registerSomaFonts() }" in
   let support = String.concat "\n" [
-    register_fonts; SomaMobileViews.common; (if preview then SomaMobileViews.preview else "");
+    (if navigable then "// soma-navigation" else ""); register_fonts; SomaMobileViews.common; (if preview then SomaMobileViews.preview else "");
     (if !photo || !audio then "import AVFoundation\nimport UIKit" else "");
     (if !upload || !photo || !audio || preview then SomaMobileMedia.files else "");
     (if !photo then SomaMobileMedia.photo else "");
@@ -193,6 +205,10 @@ let live_swift ?portable ?projection env main =
 import SwiftUI
 %s
 
+#if !SOMA_WATCH_FACE
+struct SomaLocation: Hashable, Codable { let name, parameter: String }
+#endif
+enum SomaNavigation { case stay, push(SomaLocation), pop, root }
 enum Payload { case text(String); %s }
 
 %s
@@ -208,6 +224,39 @@ struct Model: Codable, Hashable {
     @Published private(set) var status: [String: String] = [:]
     private var operations: [String: Task<Void, Never>] = [:]
     private var generations: [String: UUID] = [:]
+    private let restorationKey: String? = %s
+    @Published var path: [SomaLocation] = [] {
+        didSet {
+            if let restorationKey, let data = try? JSONEncoder().encode(path) {
+                UserDefaults.standard.set(data, forKey: "soma.navigation." + restorationKey)
+            }
+        }
+    }
+    func accepts(_ route: SomaLocation) -> Bool {
+        let item1 = route.parameter
+        switch route.name {
+        %s
+        default: return false
+        }
+    }
+    func navigate(_ operation: SomaNavigation) {
+        switch operation {
+        case .stay: break
+        case .push(let route): if accepts(route) { path.append(route) }
+        case .pop: if !path.isEmpty { path.removeLast() }
+        case .root: path = []
+        }
+    }
+    func open(_ url: URL) {
+        guard let scheme = Bundle.main.object(forInfoDictionaryKey:"SomaNavigationScheme") as? String,
+              url.scheme?.lowercased() == scheme else { return }
+        guard url.host == "route", let parts = URLComponents(url:url, resolvingAgainstBaseURL:false),
+              let query = parts.queryItems, query.count == 2,
+              let name = query.first(where: { $0.name == "name" })?.value,
+              let parameter = query.first(where: { $0.name == "parameter" })?.value else { path = []; return }
+        let route = SomaLocation(name:name, parameter:parameter)
+        path = accepts(route) ? [route] : []
+    }
     func report(_ operation: String, _ value: String) { status[operation] = value }
     func busy(_ operation: String) -> Bool { operations[operation] != nil }
     func cancel(_ operation: String) {
@@ -222,6 +271,10 @@ struct Model: Codable, Hashable {
             state = saved
         } else {
             state = %s
+        }
+        if let restorationKey, let data = UserDefaults.standard.data(forKey:"soma.navigation." + restorationKey),
+           let saved = try? JSONDecoder().decode([SomaLocation].self, from:data) {
+            path = Array(saved.prefix(while: accepts))
         }%s
     }
 
@@ -232,7 +285,7 @@ struct Model: Codable, Hashable {
         state = next%s
     }
 
-    func send(_ address: String, payload: Payload? = nil, mime: String? = nil, operation: String? = nil, success: @escaping (String, Model) -> Model,
+    func send(_ address: String, payload: Payload? = nil, mime: String? = nil, operation: String? = nil, navigate onSuccess: @escaping (Model) -> SomaNavigation = { _ in .stay }, success: @escaping (String, Model) -> Model,
              failure: @escaping (String, Model) -> Model) {
         if let operation, busy(operation) { return }
         if operation == nil && payload == nil { request?.cancel() }
@@ -287,15 +340,17 @@ struct Model: Codable, Hashable {
                     return
                 }
                 if let operation { report(operation, "Completed") }
+                let body: String
                 if payload != nil {
-                    set(success(String(decoding: data, as: UTF8.self), state))
-                    return
-                }
-                guard let body = String(data: data, encoding: .utf8) else {
+                    body = String(decoding: data, as: UTF8.self)
+                } else if let decoded = String(data: data, encoding: .utf8) {
+                    body = decoded
+                } else {
                     fail("Invalid UTF-8 response")
                     return
                 }
                 set(success(body, state))
+                navigate(onSuccess(state))
             } catch {
                 if !Task.isCancelled { fail(error.localizedDescription) }
             }
@@ -306,6 +361,7 @@ struct Model: Codable, Hashable {
 
 struct MobileScreen: View {
     @ObservedObject var store: Store
+    var route: SomaLocation? = nil
     private var state: Model { store.state }
 
     var body: some View {
@@ -322,7 +378,7 @@ struct MobileScreen: View {
     %s
     var body: some Scene { WindowGroup { %s } }
 }
-|} support file_case records declarations key publisher (emit initial) publish publish send_file view font_init (if Option.is_some portable then "NavigationStack { MobileScreen(store: store) }" else "MobileScreen(store: store)")
+|} support file_case records declarations key publisher (Option.value ~default:"nil" restoration) validation (emit initial) publish publish send_file view font_init window
 
 let face_layout format layout =
   let optional render term = match constructor term with
