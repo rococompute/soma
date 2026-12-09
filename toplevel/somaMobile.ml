@@ -170,7 +170,8 @@ let live_swift ?portable ?projection env main =
   let navigable = destinations <> [] || Option.is_some restoration in
   let switches f = String.concat "\n" (List.map (fun (name,valid,screen) ->
     "case " ^ swift_string name ^ ": " ^ f valid screen) destinations) in
-  let validation = switches (fun valid _ -> "return " ^ valid) in
+  let validation = switches (fun valid _ ->
+    "return { (item1: String) in " ^ valid ^ " }(route.parameter)") in
   let view = if not navigable then view else
     "if let route { let item1 = route.parameter; switch route.name {\n" ^
     switches (fun _ screen -> screen) ^ "\ndefault: EmptyView() } } else { " ^ view ^ " }" in
@@ -233,7 +234,6 @@ struct Model: Codable, Hashable {
         }
     }
     func accepts(_ route: SomaLocation) -> Bool {
-        let item1 = route.parameter
         switch route.name {
         %s
         default: return false
