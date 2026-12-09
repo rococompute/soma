@@ -5,6 +5,15 @@ import SwiftUI
 
 @main struct RouteProbe {
     @MainActor static func main() {
+        // Read the previous process’s persisted route before constructing a
+        // Store or showing any UI in the relaunched host.
+        if let index = CommandLine.arguments.firstIndex(of: "--expect-saved-path") {
+            let expected = CommandLine.arguments[index + 1]
+            let data = UserDefaults.standard.data(forKey: "soma.navigation.live-status")
+            let saved = data.flatMap { try? JSONDecoder().decode([SomaLocation].self, from: $0) }
+            let actual = saved?.map { $0.name + "=" + $0.parameter }.joined(separator: "/")
+            precondition(actual == expected, "Saved path: \(String(describing: actual)); expected: \(expected)")
+        }
         guard CommandLine.arguments.contains("--verify-routes") else {
             SomaApp.main()
             return
@@ -12,7 +21,7 @@ import SwiftUI
         let editor = SomaLocation(name: "editor", parameter: "value")
         let options = SomaLocation(name: "options", parameter: "status")
         let store = Store()
-        precondition(store.path.isEmpty)
+        store.navigate(.root)
         store.open(SomaLiveFace.current.target!.widgetURL!)
         precondition(store.path == [editor])
         store.open(options.widgetURL!)

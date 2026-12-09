@@ -69,6 +69,19 @@ action() {
         return 1
     }
 }
+# Optional case names exercise the same installed host across repetitions.
+# "Suite" lets XCTest choose test ordering in a single runner session.
+shift
+if [ "$#" -gt 0 ]; then
+    for phase do
+        if [ "$phase" = Suite ]; then
+            build -scheme Check -parallel-testing-enabled NO test
+        else
+            action "$phase"
+        fi
+    done
+    exit 0
+fi
 probe initial
 snapshot="$(xcrun simctl get_app_container "$sim" "$id" "group.$id")/soma-live-complication.json"
 test ! -e "$snapshot"
@@ -86,6 +99,7 @@ done
 
 action Navigation
 probe edited
+action RootRestoration
 action Restoration
 action AsyncNavigation
 installed=$(xcrun simctl get_app_container "$sim" "$id" app)
