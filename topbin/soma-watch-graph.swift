@@ -1,0 +1,161 @@
+import SwiftUI
+import WidgetKit
+
+private struct GraphFeed: Decodable {
+    struct Node: Decodable, Identifiable {
+        let id, label: String
+        let parent: String?
+        let x, y: Double
+        let rgb: UInt32
+    }
+    let version: Int
+    let nodes: [Node]
+    let metrics: [String: Int]
+
+    static func fetch() async throws -> Self {
+        guard let address = Bundle.main.object(forInfoDictionaryKey: "SomaGraphURL") as? String,
+              let url = URL(string: address) else { throw URLError(.badURL) }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200, data.count <= 2_097_152 else {
+            throw URLError(.badServerResponse)
+        }
+        let feed = try JSONDecoder().decode(Self.self, from: data)
+        let ids = Set(feed.nodes.map(\.id))
+        guard feed.version == 1, ids.count == feed.nodes.count, feed.metrics[SomaGraphModel.metric] != nil,
+              feed.nodes.allSatisfy({ $0.parent.map(ids.contains) ?? true }) else { throw URLError(.cannotParseResponse) }
+        return feed
+    }
+}
+
+#if !SOMA_WIDGET_EXTENSION
+private struct GraphDrawing: View {
+    let nodes: [GraphFeed.Node]
+    let labels: Bool
+
+    var body: some View {
+        Canvas { context, size in
+            guard let x0 = nodes.map(\.x).min(), let x1 = nodes.map(\.x).max(),
+                  let y0 = nodes.map(\.y).min(), let y1 = nodes.map(\.y).max() else { return }
+            let scale = min(max(1, size.width - 24) / max(1, x1 - x0),
+                            max(1, size.height - 28) / max(1, y1 - y0))
+            func point(_ node: GraphFeed.Node) -> CGPoint {
+                CGPoint(x: size.width / 2 + (node.x - (x1 + x0) / 2) * scale,
+                        y: size.height / 2 - 3 + (node.y - (y1 + y0) / 2) * scale)
+            }
+            let points = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, point($0)) })
+            var edges = Path()
+            for node in nodes {
+                if let parent = node.parent, let start = points[parent] {
+                    edges.move(to: start)
+                    edges.addLine(to: point(node))
+                }
+            }
+            context.stroke(edges, with: .color(.secondary), lineWidth: 1)
+            for node in nodes {
+                let p = point(node)
+                let color = Color(red: Double(node.rgb >> 16 & 255) / 255,
+                                  green: Double(node.rgb >> 8 & 255) / 255,
+                                  blue: Double(node.rgb & 255) / 255)
+                context.fill(Path(ellipseIn: CGRect(x: p.x-4, y: p.y-4, width: 8, height: 8)), with: .color(color))
+                if labels && !node.label.isEmpty {
+                    let text = context.resolve(Text(verbatim: String(node.label.prefix(22))).font(.system(size: 10)))
+                    let half = min(size.width / 2, text.measure(in: size).width / 2)
+                    context.draw(text, at: CGPoint(x: max(half, min(size.width-half, p.x)), y: p.y+5), anchor: .top)
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityIdentifier("graph")
+        .accessibilityLabel(Text(verbatim: nodes.map(\.label).joined(separator: ", ")))
+    }
+}
+
+struct SomaGraphView: View {
+    @State private var feed: GraphFeed?
+    @State private var unavailable = false
+    @State private var labels = SomaGraphModel.initialLabels
+    @Environment(\.scenePhase) private var phase
+    private func toggle() { labels = SomaGraphModel.primaryAction(labels) }
+
+    private var labelButton: some View {
+        Button(action: toggle) {
+            Image(systemName: labels ? "tag.fill" : "tag")
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(labels ? "Hide labels" : "Show labels")
+    }
+
+    var body: some View {
+        VStack(spacing: 1) {
+            if let feed {
+                GraphDrawing(nodes: feed.nodes, labels: labels)
+                    .contentShape(Rectangle()).onTapGesture(count: 2, perform: toggle)
+            } else if !unavailable {
+                ProgressView()
+            }
+            if unavailable { Text(feed == nil ? "Feed unavailable" : "Showing last graph").font(.caption2) }
+            if #available(watchOS 11, *) {
+                labelButton.handGestureShortcut(.primaryAction)
+            } else { labelButton }
+        }
+        .navigationTitle(SomaGraphModel.title)
+        .task(id: phase) {
+            guard phase == .active else { return }
+            while !Task.isCancelled {
+                do {
+                    let next = try await GraphFeed.fetch()
+                    try Task.checkCancellation()
+                    if unavailable || next.metrics[SomaGraphModel.metric] != feed?.metrics[SomaGraphModel.metric] {
+                        WidgetCenter.shared.reloadTimelines(ofKind: "SomaGraphMetric")
+                    }
+                    feed = next
+                    unavailable = false
+                } catch {
+                    if Task.isCancelled { return }
+                    unavailable = true
+                }
+                do { try await Task.sleep(nanoseconds: 10_000_000_000) } catch { return }
+            }
+        }
+    }
+}
+#else
+private struct MetricEntry: TimelineEntry {
+    let date: Date
+    let value: Int?
+}
+
+private struct MetricProvider: TimelineProvider {
+    func placeholder(in context: Context) -> MetricEntry { MetricEntry(date: Date(), value: nil) }
+    func getSnapshot(in context: Context, completion: @escaping (MetricEntry) -> Void) {
+        Task { completion(await read()) }
+    }
+    private func read() async -> MetricEntry {
+        let feed = try? await GraphFeed.fetch()
+        return MetricEntry(date: Date(), value: feed?.metrics[SomaGraphModel.metric])
+    }
+    func getTimeline(in context: Context, completion: @escaping (Timeline<MetricEntry>) -> Void) {
+        Task {
+            let entry = await read()
+            let expiry = MetricEntry(date: entry.date.addingTimeInterval(1800), value: nil)
+            completion(Timeline(entries: [entry, expiry], policy: .after(entry.date.addingTimeInterval(entry.value == nil ? 300 : 900))))
+        }
+    }
+}
+
+@main struct SomaGraphMetric: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "SomaGraphMetric", provider: MetricProvider()) { entry in
+            Text(verbatim: entry.value.map(String.init) ?? "—")
+                .accessibilityLabel(Text(verbatim: SomaGraphModel.faceTitle))
+                .accessibilityValue(Text(verbatim: entry.value.map(String.init) ?? "Unavailable"))
+                .containerBackground(.clear, for: .widget)
+        }
+        .configurationDisplayName(Text(verbatim: SomaGraphModel.faceTitle))
+        .description(Text(verbatim: SomaGraphModel.title))
+        .supportedFamilies([.accessoryCircular, .accessoryInline, .accessoryRectangular])
+    }
+}
+#endif

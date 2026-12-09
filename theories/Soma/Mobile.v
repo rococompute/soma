@@ -42,6 +42,16 @@ Definition make_complication_app {S A : Type}
   (view : S -> list (control A)) (title : string) (summary : S -> string) :=
   ComplicationApp (make_app equal models start update view) title (map summary models).
 
+(** A read-only watch graph feed. The primary gesture applies [graph_action]
+    to the current label visibility. The named integer metric powers its widget. *)
+Record graph_app := GraphApp {
+  graph_title : string;
+  graph_metric : string;
+  graph_face_title : string;
+  graph_labels : bool;
+  graph_action : bool -> bool
+}.
+
 (** A controlled text field. The simulator calls [text_update] with the
     edited text and current model for each change. The backend lowers these
     functions directly and supports records of UTF-8 strings. *)

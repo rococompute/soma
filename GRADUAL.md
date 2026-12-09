@@ -3530,3 +3530,24 @@ and open `Counter/SomaWatch.xcodeproj`. Select your signing team for the app
 and widget targets and provision their shared App Group
 (`group.com.example.counter`). Apps without a complication only need the app
 target. The watch packager rejects the camera control.
+
+### Watch graph feeds
+
+`Mobile.GraphApp title metric faceTitle initialLabels primaryAction` declares
+a watch graph and an independently updating numeric complication. The primary
+action is a checked `bool -> bool` on label visibility, such as `negb`. Both a
+screen double tap and the watchOS primary hand gesture apply it. Package with
+`soma watch FILE.soma --feed-url URL --output App.app`. Device projects accept
+the same option. Use HTTPS for remote feeds.
+
+The app and widget each GET a version-1 JSON document. For example:
+
+```json
+{"version":1,"metrics":{"workers":0},"nodes":[
+  {"id":"root","parent":null,"label":"Cluster","x":0,"y":0,"rgb":9675169}
+]}
+```
+
+The feed owns the layout. Positions use the same unit on each axis, node IDs are
+unique, and each non-null parent names another node. The widget reads the integer
+named by `metric`. Failed requests display an unavailable state.

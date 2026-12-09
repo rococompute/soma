@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from urllib.parse import urlsplit
 
 
 def publish(staged, output, identifier):
@@ -55,7 +56,7 @@ def privacy_settings(source, swift):
     return plist
 
 
-def watch_project(project, swift, identifier, privacy, simulator):
+def watch_project(project, swift, identifier, privacy, simulator, feed_url=None):
     project.mkdir()
     app = project / "App"
     app.mkdir()
@@ -80,17 +81,25 @@ def watch_project(project, swift, identifier, privacy, simulator):
         shared = project / "Face"
         shared.mkdir()
         shutil.copyfile(face, shared / "Model.swift")
-        shutil.copyfile(Path(__file__).with_name("soma-watch-face.swift"), shared / "Widget.swift")
+        runtime = "soma-watch-graph.swift" if feed_url else "soma-watch-face.swift"
+        shutil.copyfile(Path(__file__).with_name(runtime), shared / "Widget.swift")
         group = "group." + identifier
-        props["SomaAppGroup"] = group
         extension = target("SomaWidget", "app-extension", identifier + ".widget", ["Face"],
-                           dict(SomaAppGroup=group, CFBundleDisplayName=swift.stem,
+                           dict(CFBundleDisplayName=swift.stem,
                                 NSExtension={"NSExtensionPointIdentifier": "com.apple.widgetkit-extension"}))
+        if feed_url:
+            for properties in (props, extension["info"]["properties"]):
+                properties.update(privacy, SomaGraphURL=feed_url)
+                properties.setdefault("NSLocalNetworkUsageDescription", "Read the configured graph feed.")
+                if urlsplit(feed_url).scheme == "http":
+                    properties.setdefault("NSAppTransportSecurity", {})["NSAllowsLocalNetworking"] = True
         host["sources"].append("Face")
         host["dependencies"] = [dict(target="SomaWidget", embed=True)]
         for name, flag in [("SomaWatch", "SOMA_WATCH_FACE"), ("SomaWidget", "SOMA_WIDGET_EXTENSION")]:
-            targets[name]["entitlements"] = dict(path=f"{name}.entitlements", properties={
-                "com.apple.security.application-groups": [group]})
+            if not feed_url:
+                targets[name]["info"]["properties"]["SomaAppGroup"] = group
+                targets[name]["entitlements"] = dict(path=f"{name}.entitlements", properties={
+                    "com.apple.security.application-groups": [group]})
             targets[name]["settings"]["base"]["SWIFT_ACTIVE_COMPILATION_CONDITIONS"] = "$(inherited) " + flag
         extension["settings"]["base"]["SKIP_INSTALL"] = "YES"
     spec = dict(name="SomaWatch", targets=targets,
@@ -105,6 +114,8 @@ def main():
     parser = argparse.ArgumentParser(prog="soma " + platform_name, description="Package a checked Soma Mobile application.")
     parser.add_argument("source", type=Path)
     parser.add_argument("--bundle-id", help="reverse-DNS application identifier")
+    if watch:
+        parser.add_argument("--feed-url", help="HTTP(S) endpoint for a Mobile.GraphApp")
     destinations = parser.add_mutually_exclusive_group()
     destinations.add_argument("--device-project", type=Path, help="create a new signable Xcode project directory (requires XcodeGen)")
     destinations.add_argument("--output", type=Path, help="destination .app (default: beside source)")
@@ -134,10 +145,20 @@ def main():
         generated = swift.read_text()
         if watch and "// soma-requires: camera" in generated.splitlines():
             raise ValueError("watchOS does not support the Photo control")
+        graph = "// soma-requires: watch-graph" in generated.splitlines()
+        feed_url = getattr(args, "feed_url", None)
+        if graph:
+            if not watch:
+                parser.error("Mobile.GraphApp requires soma watch")
+            url = urlsplit(feed_url or "")
+            if url.scheme not in ("https", "http") or not url.hostname or url.username or url.password or url.fragment:
+                parser.error("supply an HTTP(S) --feed-url for this graph app")
+        elif feed_url is not None:
+            parser.error("--feed-url applies only to a Mobile.GraphApp")
         privacy = privacy_settings(source, generated)
         if watch:
             project = work / "project"
-            watch_project(project, swift, identifier, privacy, not args.device_project)
+            watch_project(project, swift, identifier, privacy, not args.device_project, feed_url)
             if args.device_project:
                 project.rename(output)
                 print(output / "SomaWatch.xcodeproj")

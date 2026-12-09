@@ -329,6 +329,7 @@ let build ~source ~vo_file =
       let head, _ = Constr.decompose_app_list (Reduction.whd_all env ty) in
       let portable = Nametab.global (Libnames.qualid_of_string "Soma.Mobile.portable_app") in
       let face_app = Nametab.global (Libnames.qualid_of_string "Soma.Mobile.complication_app") in
+      let graph_app = Nametab.global (Libnames.qualid_of_string "Soma.Mobile.graph_app") in
       let face_source = ref None in
       let html = ref None in
       let source = match Constr.kind head with
@@ -336,6 +337,28 @@ let build ~source ~vo_file =
           let sigma, term = Evd.fresh_global env (Evd.from_env env) ref_ in
           let ty = Retyping.get_type_of env sigma term in
           Some (swift (EConstr.to_constr sigma (Vnorm.cbv_vm env sigma term ty)))
+        | Constr.Ind (i, _) when GlobRef.CanOrd.equal graph_app (GlobRef.IndRef i) ->
+          let sigma, term = Evd.fresh_global env (Evd.from_env env) ref_ in
+          let normalize t = EConstr.to_constr sigma
+            (Vnorm.cbv_vm env sigma t (Retyping.get_type_of env sigma t)) in
+          let bool t = match constructor t with
+            | 1, [] -> "true" | 2, [] -> "false" | _ -> error "expected a boolean" in
+          (match constructor (normalize term) with
+           | 1, [title; metric; face; initial; action] ->
+             let apply name =
+               let value = Nametab.global (Libnames.qualid_of_string ("Corelib.Init.Datatypes." ^ name)) in
+               let _, arg = Evd.fresh_global env sigma value in
+               bool (normalize (EConstr.mkApp (EConstr.of_constr action, [|arg|]))) in
+             face_source := Some (Printf.sprintf {|enum SomaGraphModel {
+    static let title = %s
+    static let metric = %s
+    static let faceTitle = %s
+    static let initialLabels = %s
+    static func primaryAction(_ labels: Bool) -> Bool { labels ? %s : %s }
+}
+|} (caption title) (caption metric) (caption face) (bool initial) (apply "true") (apply "false"));
+             Some "// soma-requires: watch-graph\nimport SwiftUI\n@main struct SomaApp: App { var body: some Scene { WindowGroup { SomaGraphView() } } }\n"
+           | _ -> error "expected a Mobile.graph_app")
         | Constr.Ind (i, _) when GlobRef.CanOrd.equal face_app (GlobRef.IndRef i) ->
           let sigma, term = Evd.fresh_global env (Evd.from_env env) ref_ in
           let ty = Retyping.get_type_of env sigma term in
