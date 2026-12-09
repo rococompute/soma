@@ -74,7 +74,7 @@ private struct GraphDrawing: View {
 
 struct SomaGraphView: View {
     @State private var feed: GraphFeed?
-    @State private var unavailable = false
+    @State private var failure: String?
     @State private var labels = SomaGraphModel.initialLabels
     @Environment(\.scenePhase) private var phase
     private func toggle() { labels = SomaGraphModel.primaryAction(labels) }
@@ -92,10 +92,13 @@ struct SomaGraphView: View {
             if let feed {
                 GraphDrawing(nodes: feed.nodes, labels: labels)
                     .contentShape(Rectangle()).onTapGesture(count: 2, perform: toggle)
-            } else if !unavailable {
+            } else if failure == nil {
                 ProgressView()
             }
-            if unavailable { Text(feed == nil ? "Feed unavailable" : "Showing last graph").font(.caption2) }
+            if let failure {
+                Text(feed == nil ? failure : "Showing last graph").font(.caption2)
+                    .multilineTextAlignment(.center)
+            }
             if #available(watchOS 11, *) {
                 labelButton.handGestureShortcut(.primaryAction)
             } else { labelButton }
@@ -107,14 +110,14 @@ struct SomaGraphView: View {
                 do {
                     let next = try await GraphFeed.fetch()
                     try Task.checkCancellation()
-                    if unavailable || next.metrics[SomaGraphModel.metric] != feed?.metrics[SomaGraphModel.metric] {
+                    if failure != nil || next.metrics[SomaGraphModel.metric] != feed?.metrics[SomaGraphModel.metric] {
                         WidgetCenter.shared.reloadTimelines(ofKind: "SomaGraphMetric")
                     }
                     feed = next
-                    unavailable = false
+                    failure = nil
                 } catch {
                     if Task.isCancelled { return }
-                    unavailable = true
+                    failure = error.localizedDescription
                 }
                 do { try await Task.sleep(nanoseconds: 10_000_000_000) } catch { return }
             }
