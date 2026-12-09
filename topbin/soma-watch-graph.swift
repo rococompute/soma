@@ -104,8 +104,8 @@ struct SomaGraphView: View {
             } else { labelButton }
         }
         .navigationTitle(SomaGraphModel.title)
-        .task(id: phase) {
-            guard phase == .active else { return }
+        .task(id: phase == .background) {
+            guard phase != .background else { return }
             while !Task.isCancelled {
                 do {
                     let next = try await GraphFeed.fetch()
