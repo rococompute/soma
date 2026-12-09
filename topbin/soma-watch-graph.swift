@@ -77,6 +77,7 @@ struct SomaGraphView: View {
     @State private var failure: String?
     @State private var labels = SomaGraphModel.initialLabels
     @Environment(\.scenePhase) private var phase
+    private var hasLabelAction: Bool { SomaGraphModel.primaryAction(labels) != labels }
     private func toggle() { labels = SomaGraphModel.primaryAction(labels) }
 
     private var labelButton: some View {
@@ -90,8 +91,12 @@ struct SomaGraphView: View {
     var body: some View {
         VStack(spacing: 1) {
             if let feed {
-                GraphDrawing(nodes: feed.nodes, labels: labels)
-                    .contentShape(Rectangle()).onTapGesture(count: 2, perform: toggle)
+                let graph = GraphDrawing(nodes: feed.nodes, labels: labels)
+                if hasLabelAction {
+                    graph.contentShape(Rectangle()).onTapGesture(count: 2, perform: toggle)
+                } else {
+                    graph
+                }
             } else if failure == nil {
                 ProgressView()
             }
@@ -99,9 +104,11 @@ struct SomaGraphView: View {
                 Text(feed == nil ? failure : "Showing last graph").font(.caption2)
                     .multilineTextAlignment(.center)
             }
-            if #available(watchOS 11, *) {
-                labelButton.handGestureShortcut(.primaryAction)
-            } else { labelButton }
+            if hasLabelAction {
+                if #available(watchOS 11, *) {
+                    labelButton.handGestureShortcut(.primaryAction)
+                } else { labelButton }
+            }
         }
         .navigationTitle(SomaGraphModel.title)
         .task(id: phase == .background) {
