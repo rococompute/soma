@@ -12,20 +12,29 @@ private struct GraphFeed: Decodable {
     let nodes: [Node]
     let metrics: [String: Int]
 
-    static func fetch() async throws -> Self {
+    static func update(after revision: String? = nil) async throws -> (feed: Self?, revision: String?) {
         guard let address = Bundle.main.object(forInfoDictionaryKey: "SomaGraphURL") as? String,
               let url = URL(string: address) else { throw URLError(.badURL) }
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: revision == nil ? 12 : 35)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let revision {
+            request.setValue(revision, forHTTPHeaderField: "If-None-Match")
+            request.setValue("wait=20", forHTTPHeaderField: "Prefer")
+        }
         let (data, response) = try await URLSession.shared.data(for: request)
-        guard (response as? HTTPURLResponse)?.statusCode == 200, data.count <= 2_097_152 else {
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        if http.statusCode == 304, revision != nil { return (nil, revision) }
+        guard http.statusCode == 200, data.count <= 2_097_152 else {
             throw URLError(.badServerResponse)
         }
         let feed = try JSONDecoder().decode(Self.self, from: data)
         let ids = Set(feed.nodes.map(\.id))
         guard feed.version == 1, ids.count == feed.nodes.count, feed.metrics[SomaGraphModel.metric] != nil,
               feed.nodes.allSatisfy({ $0.parent.map(ids.contains) ?? true }) else { throw URLError(.cannotParseResponse) }
-        return feed
+        // An ETag by itself does not imply that a server supports waiting.
+        let tag = http.value(forHTTPHeaderField: "X-Soma-Graph-Wait") == "20"
+            ? http.value(forHTTPHeaderField: "ETag") : nil
+        return (feed, tag)
     }
 }
 
@@ -113,20 +122,26 @@ struct SomaGraphView: View {
         .navigationTitle(SomaGraphModel.title)
         .task(id: phase == .background) {
             guard phase != .background else { return }
+            var revision: String?
             while !Task.isCancelled {
                 do {
-                    let next = try await GraphFeed.fetch()
+                    let update = try await GraphFeed.update(after: revision)
                     try Task.checkCancellation()
-                    if failure != nil || next.metrics[SomaGraphModel.metric] != feed?.metrics[SomaGraphModel.metric] {
-                        WidgetCenter.shared.reloadTimelines(ofKind: "SomaGraphMetric")
+                    revision = update.revision
+                    if let next = update.feed {
+                        if failure != nil || next.metrics[SomaGraphModel.metric] != feed?.metrics[SomaGraphModel.metric] {
+                            WidgetCenter.shared.reloadTimelines(ofKind: "SomaGraphMetric")
+                        }
+                        feed = next
                     }
-                    feed = next
                     failure = nil
+                    if revision != nil { continue }
                 } catch {
                     if Task.isCancelled { return }
                     failure = error.localizedDescription
+                    revision = nil
                 }
-                do { try await Task.sleep(nanoseconds: 10_000_000_000) } catch { return }
+                do { try await Task.sleep(nanoseconds: failure == nil ? 10_000_000_000 : 2_000_000_000) } catch { return }
             }
         }
     }
@@ -143,7 +158,7 @@ private struct MetricProvider: TimelineProvider {
         Task { completion(await read()) }
     }
     private func read() async -> MetricEntry {
-        let feed = try? await GraphFeed.fetch()
+        let feed = try? await GraphFeed.update().feed
         return MetricEntry(date: Date(), value: feed?.metrics[SomaGraphModel.metric])
     }
     func getTimeline(in context: Context, completion: @escaping (Timeline<MetricEntry>) -> Void) {
