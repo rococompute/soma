@@ -1,0 +1,49 @@
+Require Import Mobile.
+
+Record model := Model { value : string; detailed : bool }.
+
+paper := ColorToken "paper" 0 43 54.
+ink := ColorToken "ink" 238 232 213.
+accent := ColorToken "accent" 38 139 210.
+gap := SpaceToken "gap" 4.
+line := BorderToken "line" 1.
+normal := Variant ink paper line gap (SizeToken "row" 36).
+pressed := Variant paper accent line gap (SizeToken "row" 36).
+
+page := WatchRoute "options" (fun s : string => s)
+  (fun s => String.eqb s "status") (fun s => s).
+editor := WatchRoute "editor" (fun b : bool => if b then "value" else "summary")
+  (fun s => if String.eqb s "value" then true else String.eqb s "summary")
+  (fun s => String.eqb s "value").
+fetch (label : string) (move : model -> navigation) : widget model :=
+  AfterSuccess move (Get label (fun _ => "http://localhost:PORT/result")
+    (fun response m => Model response (detailed m)) (fun _ m => m)).
+edit_screen (full : bool) : widget model := Column [
+  Readout (fun _ => if full then "Edit value" else "Edit summary"),
+  When (fun m => if String.eqb (value m) "Loaded" then false else true)
+    (Choose "Status" ["Ready", "Edited"] (fun s => s) value
+    (fun s m => Model s (detailed m))),
+  fetch "Up" (fun _ => Pop),
+  fetch "Finish" (fun _ => ReturnToRoot),
+  AfterSuccess (fun _ => ReturnToRoot) (Get "Invalid" (fun _ => "http://localhost:PORT/invalid")
+    (fun _ m => m) (fun _ m => m))].
+options_screen (section : string) : widget model := Column [
+  Readout (fun _ => section), RouteLink "Edit" (fun _ => locate editor true),
+  fetch "Load editor" (fun m => Push (locate editor (String.eqb (value m) "Loaded")))].
+
+screen := LiveApp (Model "Ready" false) None
+  (RestoreNavigation "live-status"
+   (Destination page options_screen (Destination editor edit_screen
+   (ScreenPalette paper ink accent (LeadingColumn gap gap [
+    Readout value,
+    ActionRow "Advance" normal pressed
+      (fun m => Model (String.append (value m) "!") true),
+    ActionRow "Summary only" normal pressed (fun m => Model (value m) false),
+    RouteLink "Options" (fun _ => locate page "status")]))))).
+
+project (m : model) := linked_snapshot (value m)
+  (if detailed m then FaceLayout (Some (String.append "Now " (value m)))
+     (Some (value m)) (Some ("Status", value m))
+   else FaceLayout None None None) editor true.
+
+main := make_live_complication_app screen "Live status" project.

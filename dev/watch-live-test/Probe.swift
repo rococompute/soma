@@ -14,8 +14,10 @@ import WidgetKit
         }
         let phase = CommandLine.arguments[2]
         let detailed = phase == "updated"
-        let value = phase == "initial" ? "Ready" : "Ready!"
+        let value = phase == "initial" ? "Ready" : (phase == "edited" ? "Edited" : "Ready!")
         let snapshot = LiveProvider().currentEntry().snapshot
+        let url = snapshot.target?.widgetURL
+        precondition(url?.absoluteString == "soma-" + String(Bundle.main.bundleIdentifier!.dropLast(".widget".count)) + "://route?name=editor&parameter=value")
         precondition(snapshot.summary == value)
         let face = SomaFamilyFace(summary: snapshot.summary, layout: snapshot.faceLayout)
 

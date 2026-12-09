@@ -9,15 +9,32 @@ work=$(mktemp -d)
 cleanup() {
     xcrun simctl uninstall "$sim" "$id.tests.xctrunner" >/dev/null 2>&1 || true
     xcrun simctl uninstall "$sim" "$id" >/dev/null 2>&1 || true
+    if [ -n "${server:-}" ]; then
+        kill "$server" 2>/dev/null || true
+        wait "$server" 2>/dev/null || true
+    fi
     rm -r "$work"
 }
 trap cleanup EXIT
 cd "$work"
+python3 -u -c '
+from http.server import SimpleHTTPRequestHandler, HTTPServer
+server = HTTPServer(("127.0.0.1", 0), SimpleHTTPRequestHandler)
+print(server.server_port, flush=True)
+server.serve_forever()
+' >port 2>http.log &
+server=$!
+while [ ! -s port ]; do kill -0 "$server"; sleep 0.1; done
+printf Loaded >result
+printf '%s' '{"localNetwork":"Connect to the local test fixture."}' > navigation.ios.json
+sed "s/localhost:PORT/localhost:$(cat port)/" "$here/navigation.soma" > navigation.soma
 "${SOMA:-$root/_build/install/default/bin/soma}" watch \
-    "$root/examples/example_files/watch_live_face/watch_live_face.soma" --bundle-id "$id" --device-project project
+    "$work/navigation.soma" --bundle-id "$id" --device-project project
 cd project
 mkdir Tests
 cp "$here/Actions.swift" Tests/
+cp "$here/RouteProbe.swift" App/
+sed -i '' 's/@main struct SomaApp/struct SomaApp/' App/App.swift
 cp "$here/Probe.swift" Face/
 # The probe is the extension entry point only in this test project.
 sed -i '' 's/@main struct SomaLiveComplication/struct SomaLiveComplication/' Face/Widget.swift
@@ -44,7 +61,14 @@ probe() {
     installed=$(xcrun simctl get_app_container "$sim" "$id" app)
     xcrun simctl spawn "$sim" "$installed/PlugIns/SomaWidget.appex/SomaWidget" --verify "$1"
 }
-action() { build -scheme Check -parallel-testing-enabled NO -only-testing:"UITests/Actions/test$1" test; }
+action() {
+    bundle="$work/$1-$(uuidgen).xcresult"
+    build -scheme Check -parallel-testing-enabled NO -resultBundlePath "$bundle" \
+        -only-testing:"UITests/Actions/test$1" test || {
+        xcrun xcresulttool get test-results test-details --test-id "Actions/test$1()" --path "$bundle"
+        return 1
+    }
+}
 probe initial
 snapshot="$(xcrun simctl get_app_container "$sim" "$id" "group.$id")/soma-live-complication.json"
 test ! -e "$snapshot"
@@ -59,3 +83,10 @@ for phase in Advance Fallback; do
         Fallback) probe fallback ;;
     esac
 done
+
+action Navigation
+probe edited
+action Restoration
+action AsyncNavigation
+installed=$(xcrun simctl get_app_container "$sim" "$id" app)
+xcrun simctl spawn "$sim" "$installed/SomaWatch" --verify-routes
