@@ -29,6 +29,19 @@ Definition make_app {S A : Type} (equal : forall x y : S, {x = y} + {x <> y})
     end in
   App (find start models) (map (fun s => map (lower s) (view s)) models).
 
+(** A watch face can display a separate, checked summary for each screen. *)
+Record complication_app := ComplicationApp {
+  watch_application : app;
+  complication_title : string;
+  complication_values : list string
+}.
+
+Definition make_complication_app {S A : Type}
+  (equal : forall x y : S, {x = y} + {x <> y})
+  (models : list S) (start : S) (update : A -> S -> S)
+  (view : S -> list (control A)) (title : string) (summary : S -> string) :=
+  ComplicationApp (make_app equal models start update view) title (map summary models).
+
 (** A controlled text field. The simulator calls [text_update] with the
     edited text and current model for each change. The backend lowers these
     functions directly and supports records of UTF-8 strings. *)

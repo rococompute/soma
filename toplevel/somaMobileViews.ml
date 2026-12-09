@@ -44,13 +44,21 @@ struct MobileStates: ButtonStyle {
 }
 struct MobileField: View {
     let label, prompt: String
+#if os(watchOS)
+    enum Keyboard { case `default`, emailAddress, URL, numberPad }
+    let keyboard: Keyboard
+#else
     let keyboard: UIKeyboardType
+#endif
     @Binding var text: String
     let error: String
     var body: some View {
         VStack(alignment: .leading) {
             Text(verbatim: label).accessibilityHidden(true)
-            TextField(label, text: $text, prompt: Text(verbatim: prompt)).keyboardType(keyboard)
+            TextField(label, text: $text, prompt: Text(verbatim: prompt))
+#if !os(watchOS)
+                .keyboardType(keyboard)
+#endif
                 .accessibilityLabel(Text(verbatim: label)).accessibilityHint(Text(verbatim: error))
             if !error.isEmpty { Text(verbatim: error).foregroundStyle(.red) }
         }
@@ -105,7 +113,7 @@ struct MobileStatus: View {
     let value: String
     var body: some View {
         Text(verbatim: value).onChange(of: value) { _, next in
-            UIAccessibility.post(notification: .announcement, argument: next)
+            AccessibilityNotification.Announcement(next).post()
         }
     }
 }

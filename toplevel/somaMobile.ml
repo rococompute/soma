@@ -10,7 +10,7 @@ let control count term = match constructor term with
     ".button(" ^ caption title ^ ", " ^ string_of_int target ^ ")"
   | _ -> error "unknown control"
 
-let swift main =
+let swift ?face main =
   match constructor main with
   | 1, [first; screens] ->
     let first = index first in
@@ -18,6 +18,18 @@ let swift main =
     let count = List.length screens in
     if first >= count then error "initial state exceeds the screen table";
     let row controls = "    [" ^ String.concat ", " (List.map (control count) controls) ^ "]" in
+    let watch_update = match face with
+      | None -> ""
+      | Some values ->
+        if List.length values <> count then error "expected one complication value per screen";
+        "\n#if SOMA_WATCH_FACE\n        .onChange(of: state, initial: true) { _, index in SomaFace.publish(index) }\n#endif" in
+    let state_declaration = match face with
+      | None -> "    @State private var state = initialScreen"
+      | Some _ -> {|#if SOMA_WATCH_FACE
+    @State private var state = SomaFace.screen
+#else
+    @State private var state = initialScreen
+#endif|} in
     Printf.sprintf {|import SwiftUI
 
 enum MobileControl {
@@ -31,7 +43,7 @@ let screens: [[MobileControl]] = [
 ]
 
 struct MobileScreen: View {
-    @State private var state = initialScreen
+%s
 
     var body: some View {
         VStack {
@@ -44,14 +56,14 @@ struct MobileScreen: View {
                 }
             }
         }
-        .padding()
+        .padding()%s
     }
 }
 
 @main struct SomaApp: App {
     var body: some Scene { WindowGroup { MobileScreen() } }
 }
-|} first (String.concat ",\n" (List.map row screens))
+|} first (String.concat ",\n" (List.map row screens)) state_declaration watch_update
   | _ -> error "expected a Mobile.app"
 
 let text_swift env main =
@@ -316,12 +328,28 @@ let build ~source ~vo_file =
       let live = Nametab.global (Libnames.qualid_of_string "Soma.Mobile.live_app") in
       let head, _ = Constr.decompose_app_list (Reduction.whd_all env ty) in
       let portable = Nametab.global (Libnames.qualid_of_string "Soma.Mobile.portable_app") in
+      let face_app = Nametab.global (Libnames.qualid_of_string "Soma.Mobile.complication_app") in
+      let face_source = ref None in
       let html = ref None in
       let source = match Constr.kind head with
         | Constr.Ind (i, _) when GlobRef.CanOrd.equal expected (GlobRef.IndRef i) ->
           let sigma, term = Evd.fresh_global env (Evd.from_env env) ref_ in
           let ty = Retyping.get_type_of env sigma term in
           Some (swift (EConstr.to_constr sigma (Vnorm.cbv_vm env sigma term ty)))
+        | Constr.Ind (i, _) when GlobRef.CanOrd.equal face_app (GlobRef.IndRef i) ->
+          let sigma, term = Evd.fresh_global env (Evd.from_env env) ref_ in
+          let ty = Retyping.get_type_of env sigma term in
+          (match constructor (EConstr.to_constr sigma (Vnorm.cbv_vm env sigma term ty)) with
+           | 1, [app; title; values] ->
+             let values = list caption values in
+             let source = swift ~face:values app in
+             let first = match constructor app with
+               | 1, [first; _] -> index first | _ -> error "expected a Mobile.app" in
+             face_source := Some (Printf.sprintf
+               "enum SomaFaceModel {\n    static let title = %s\n    static let initial = %d\n    static let values: [String] = [%s]\n}\n"
+               (caption title) first (String.concat ", " values));
+             Some source
+           | _ -> error "expected a Mobile.complication_app")
         | Constr.Ind (i, _) when GlobRef.CanOrd.equal text (GlobRef.IndRef i) ->
           let sigma, term = Evd.fresh_global env (Evd.from_env env) ref_ in
           Some (text_swift env (EConstr.to_constr sigma term))
@@ -362,5 +390,5 @@ let build ~source ~vo_file =
           (fun () -> output_string oc source; close_out oc; Sys.rename temp path);
         path in
         let swift = write ".swift" source in
-        SomaBuildInfo.publish_products (swift :: Option.to_list (Option.map (write ".html") !html))) source
+        SomaBuildInfo.publish_products (swift :: Option.to_list (Option.map (write ".html") !html) @ Option.to_list (Option.map (write ".complication.swift") !face_source))) source
     | _ -> ()

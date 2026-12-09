@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Package a checked Mobile.app for the local iOS simulator."""
+"""Package checked Soma Mobile applications for iOS and watchOS."""
 import argparse
 import ctypes
 import json
@@ -22,6 +22,10 @@ def publish(staged, output, identifier):
         raise ValueError(f"{output} is not a Soma simulator bundle")
     with (output / "Info.plist").open("rb") as f:
         previous = plistlib.load(f)
+    with (staged / "Info.plist").open("rb") as f:
+        current = plistlib.load(f)
+    if previous.get("CFBundleSupportedPlatforms") != current.get("CFBundleSupportedPlatforms"):
+        raise ValueError(f"{output} belongs to a different platform")
     if previous.get("SomaMobileTarget") != "simulator" or previous.get("CFBundleIdentifier") != identifier:
         raise ValueError(f"{output} belongs to a different application")
     # On Darwin, exchange directories on the same volume in one operation.
@@ -51,14 +55,60 @@ def privacy_settings(source, swift):
     return plist
 
 
+def watch_project(project, swift, identifier, privacy, simulator):
+    project.mkdir()
+    app = project / "App"
+    app.mkdir()
+    shutil.copyfile(swift, app / "App.swift")
+    face = swift.with_suffix(".complication.swift")
+    targets = {}
+
+    def target(name, product_type, bundle_id, sources, properties):
+        settings = dict(PRODUCT_BUNDLE_IDENTIFIER=bundle_id, CODE_SIGN_STYLE="Automatic",
+                        MARKETING_VERSION="1.0", CURRENT_PROJECT_VERSION="1")
+        entry = dict(type=product_type, platform="watchOS", deploymentTarget="10.0",
+                     sources=sources, settings=dict(base=settings),
+                     info=dict(path=f"{name}-Info.plist", properties=properties))
+        targets[name] = entry
+        return entry
+
+    props = dict(privacy, WKApplication=True, WKWatchOnly=True, CFBundleDisplayName=swift.stem)
+    if simulator:
+        props["SomaMobileTarget"] = "simulator"
+    host = target("SomaWatch", "application", identifier, ["App"], props)
+    if face.is_file():
+        shared = project / "Face"
+        shared.mkdir()
+        shutil.copyfile(face, shared / "Model.swift")
+        shutil.copyfile(Path(__file__).with_name("soma-watch-face.swift"), shared / "Widget.swift")
+        group = "group." + identifier
+        props["SomaAppGroup"] = group
+        extension = target("SomaWidget", "app-extension", identifier + ".widget", ["Face"],
+                           dict(SomaAppGroup=group, CFBundleDisplayName=swift.stem,
+                                NSExtension={"NSExtensionPointIdentifier": "com.apple.widgetkit-extension"}))
+        host["sources"].append("Face")
+        host["dependencies"] = [dict(target="SomaWidget", embed=True)]
+        for name, flag in [("SomaWatch", "SOMA_WATCH_FACE"), ("SomaWidget", "SOMA_WIDGET_EXTENSION")]:
+            targets[name]["entitlements"] = dict(path=f"{name}.entitlements", properties={
+                "com.apple.security.application-groups": [group]})
+            targets[name]["settings"]["base"]["SWIFT_ACTIVE_COMPILATION_CONDITIONS"] = "$(inherited) " + flag
+        extension["settings"]["base"]["SKIP_INSTALL"] = "YES"
+    spec = dict(name="SomaWatch", targets=targets,
+                schemes={"SomaWatch": {"build": {"targets": {"SomaWatch": "all"}}}})
+    (project / "project.json").write_text(json.dumps(spec, indent=2))
+    subprocess.run(["xcodegen", "generate", "--spec", "project.json"], cwd=project, check=True)
+
+
 def main():
-    parser = argparse.ArgumentParser(prog="soma ios", description=__doc__)
+    platform_name = sys.argv[2]
+    watch = platform_name == "watch"
+    parser = argparse.ArgumentParser(prog="soma " + platform_name, description="Package a checked Soma Mobile application.")
     parser.add_argument("source", type=Path)
     parser.add_argument("--bundle-id", help="reverse-DNS application identifier")
     destinations = parser.add_mutually_exclusive_group()
     destinations.add_argument("--device-project", type=Path, help="create a new signable Xcode project directory (requires XcodeGen)")
     destinations.add_argument("--output", type=Path, help="destination .app (default: beside source)")
-    args = parser.parse_args(sys.argv[2:])
+    args = parser.parse_args(sys.argv[3:])
     compiler = sys.argv[1]
     source = args.source.resolve(strict=True)
     output = (args.output or source.with_suffix(".app")).absolute()
@@ -69,19 +119,36 @@ def main():
         parser.error("supply a valid --bundle-id")
     arch = platform.machine()
     if sys.platform != "darwin" or arch not in ("arm64", "x86_64"):
-        parser.error("this target requires macOS with Xcode and an iOS Simulator SDK")
+        parser.error("this target requires macOS with Xcode and the target Simulator SDK")
     if args.device_project:
         output = args.device_project.absolute()
         if output.exists():
             parser.error("choose a new directory for the device project")
     output.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=".soma-ios-", dir=output.parent) as tmp:
+    with tempfile.TemporaryDirectory(prefix=f".soma-{platform_name}-", dir=output.parent) as tmp:
         work = Path(tmp)
         subprocess.run([compiler, "build", str(source), "-o", str(work / source.with_suffix(".vo").name)], check=True)
         swift = work / source.with_suffix(".swift").name
         if not swift.is_file():
-            raise ValueError("define main as a Mobile.app, Mobile.text_app, Mobile.live_app, or Mobile.portable_app in the application source")
-        privacy = privacy_settings(source, swift.read_text())
+            raise ValueError("define main as a Mobile.app, Mobile.complication_app, Mobile.text_app, Mobile.live_app, or Mobile.portable_app in the application source")
+        generated = swift.read_text()
+        if watch and "// soma-requires: camera" in generated.splitlines():
+            raise ValueError("watchOS does not support the Photo control")
+        privacy = privacy_settings(source, generated)
+        if watch:
+            project = work / "project"
+            watch_project(project, swift, identifier, privacy, not args.device_project)
+            if args.device_project:
+                project.rename(output)
+                print(output / "SomaWatch.xcodeproj")
+                return
+            products = work / "DerivedData"
+            subprocess.run(["xcodebuild", "-quiet", "-scheme", "SomaWatch", "-configuration", "Release",
+                            "-destination", "generic/platform=watchOS Simulator",
+                            "-derivedDataPath", str(products), "build"], cwd=project, check=True)
+            publish(products / "Build/Products/Release-watchsimulator/SomaWatch.app", output, identifier)
+            print(output)
+            return
         if args.device_project:
             project = work / "device"
             app = project / "Sources"
@@ -121,4 +188,4 @@ if __name__ == "__main__":
     try:
         main()
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
-        sys.exit(f"soma ios: {exc}")
+        sys.exit(f"soma {sys.argv[2]}: {exc}")

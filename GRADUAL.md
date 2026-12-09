@@ -3498,3 +3498,35 @@ Wrap a request or recorder with `Operation "name"` and place
 an active network request. `ImagePreview` and `AudioPreview` consume the same
 temporary references as uploads. Browsers keep these references for the
 current page session. Browser requests use normal browser origin rules.
+
+## Apple Watch apps and watch-face complications
+
+On macOS with Xcode, the watchOS SDK, and XcodeGen installed, package a Mobile
+app with `soma watch FILE.soma --output App.app`. A plain `Mobile.make_app`
+produces a standalone watch app. To also offer a watch-face complication,
+use `Mobile.make_complication_app` with the same finite model, reducer, and
+view, followed by a display name and a function from the model to a short
+string. For example, the counter declares:
+
+```coq
+main := Mobile.make_complication_app Nat.eq_dec [0, 1, 2, 3] 0 step view
+  "Counter" (fun n => to_string n).
+```
+
+```sh
+soma watch examples/example_files/watch_counter/watch_counter.soma --output /tmp/Counter.app
+xcrun simctl install <watch-simulator-udid> /tmp/Counter.app
+```
+
+Choose **Counter** in a watch face's circular, inline, or rectangular slot.
+Tapping it opens the app. The watch app saves the selected screen in an App
+Group and requests a timeline reload when it changes. WidgetKit schedules the
+refresh. The first implementation supports one text complication per finite-state
+app. Keep the model list in a stable order across versions because the saved
+screen is an index into it.
+
+For a device build, use `--bundle-id com.example.counter --device-project Counter`
+and open `Counter/SomaWatch.xcodeproj`. Select your signing team for the app
+and widget targets and provision their shared App Group
+(`group.com.example.counter`). Apps without a complication only need the app
+target. The watch packager rejects the camera control.

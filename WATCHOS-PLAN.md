@@ -1,6 +1,8 @@
 # Plan: Apple Watch output for Soma Mobile apps
 
-Status: plan only; nothing below is implemented yet.
+Status: watch packaging and opt-in finite-state complications are implemented.
+See the Apple Watch section in GRADUAL.md for commands and supported families.
+Physical-device validation remains open.
 
 ## Goal
 
@@ -225,6 +227,6 @@ requirement.
 
 - Watch-specific views alongside the shared model, for example an optional
   `watch_view` on `PortableApp`.
-- Complications and Smart Stack widgets (WidgetKit) generated from the model.
+- Additional complication layouts and model types, and dedicated Smart Stack views.
 - Digital Crown input and haptics as widgets.
 - An iOS companion that embeds the watch app, and model sync between the two.

@@ -12,6 +12,12 @@ mkdir first second plain invalid
 build first
 build second
 cmp first/mobile_counter.swift second/mobile_counter.swift
+test ! -e first/mobile_counter.complication.swift
+cp "$root/examples/example_files/watch_counter/watch_counter.soma" .
+"$soma" build watch_counter.soma -o first/watch_counter.vo
+"$soma" build watch_counter.soma -o second/watch_counter.vo
+cmp first/watch_counter.complication.swift second/watch_counter.complication.swift
+grep -Fq 'SomaFace.publish(index)' first/watch_counter.swift
 # Replace the macro invocation with the exact list of controls it denotes.
 sed 's/(column (Label (to_string n)) (Button "Add one" Add) (Button "Reset" Reset))/[Label (to_string n), Button "Add one" Add, Button "Reset" Reset]/' mobile_counter.soma > plain.soma
 mv plain.soma mobile_counter.soma
