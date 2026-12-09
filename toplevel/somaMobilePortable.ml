@@ -204,6 +204,11 @@ let generate ~source ~web ~assets env model root =
     | 32,[_;bg;fg;accent;child] ->
       if web then wrap ("min-height:100vh;background:"^color bg^";color:"^color fg^";accent-color:"^color accent) [render child]
       else render child^".foregroundStyle("^color fg^").tint("^color accent^").preference(key: MobileScreenBackground.self, value: "^color bg^")"
+    | 33,[_;title;normal;pressed;change] ->
+      if web then node "div" ("{class:'action row-action',style:"^quote(style normal ""^";"^style pressed "pressed-")^"}")
+        [fn "button" [emit title;event change]]
+      else "Button(action:"^event change^"){Text(verbatim:"^emit title^")}.buttonStyle(MobileActionRow(normal:"^
+        style normal ""^",pressed:"^style pressed ""^"))"
     | _ -> error "unsupported portable widget" in
   let view=widget 0 [] None root in
   let css=Hashtbl.to_seq defaults |> List.of_seq |> List.sort compare |> List.map(fun(k,v)->k^":"^v) |> String.concat ";" in

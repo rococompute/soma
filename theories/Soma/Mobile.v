@@ -134,7 +134,8 @@ Inductive widget (M : Type) :=
 | WhenOperation (name : string) (phase : operation_phase) (child : widget M)
 | ActionStates (appearance : action_appearance) (enabled : M -> bool)
     (operation_name : string) (child : widget M)
-| ScreenPalette (background text accent : color_token) (child : widget M).
+| ScreenPalette (background text accent : color_token) (child : widget M)
+| ActionRow (title : string) (normal pressed : variant) (change : M -> M).
 Arguments Readout {M} _.
 Arguments Entry {M} _ _ _.
 Arguments Press {M} _ _.
@@ -170,12 +171,18 @@ Arguments Operation {M} _ _.
 Arguments OperationStatus {M} _.
 Arguments CancelOperation {M} _ _.
 Arguments WhenOperation {M} _ _ _.
+Arguments ActionRow {M} _ _ _ _.
 Arguments ScreenPalette {M} _ _ _ _.
 Arguments ActionStates {M} _ _ _ _.
 Arguments Flexible {M}.
 Arguments Choose {M T} _ _ _ _ _.
 Arguments Keyed {M T} _ _ _.
 Arguments LinkTo {M P} _ _ _ _.
+
+Definition LeadingColumn {M} (spacing padding : space_token) (children : list (widget M)) :=
+  Layout Down Leading spacing padding None children.
+Definition HorizontalDivider {M} (ink : color_token) (thickness : border_token) : widget M :=
+  Rule ink thickness.
 
 (** Emit a standalone browser application alongside the SwiftUI source. *)
 Record portable_app (M : Type) := PortableApp { portable_initial : M;

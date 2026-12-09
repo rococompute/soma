@@ -1,0 +1,9 @@
+Require Import Mobile.
+paper := ColorToken "paper" 0 43 54.
+ink := ColorToken "ink" 238 232 213.
+accent := ColorToken "accent" 38 139 210.
+gap := SpaceToken "gap" 6.
+hairline := BorderToken "edge" 1.
+body := TextRole (BundledFont "UbuntuMono-B.ttf" "UbuntuMono-Bold") 17 Bold gap.
+normal := Variant ink paper hairline gap (SizeToken "row" 36).
+pressed := Variant paper accent hairline gap (SizeToken "row" 36).

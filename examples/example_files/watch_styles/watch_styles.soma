@@ -1,0 +1,9 @@
+Require Import Mobile Palette.
+
+Record model := Model { heading : string }.
+main := LiveApp (Model "Choose an action") None
+  (ScreenPalette paper ink accent
+    (Typography body
+      (LeadingColumn gap gap [Readout heading, HorizontalDivider accent hairline,
+        ActionRow "First action" normal pressed (fun _ => Model "First selected"),
+        ActionRow "Second action with a longer label" normal pressed (fun _ => Model "Second selected")]))).

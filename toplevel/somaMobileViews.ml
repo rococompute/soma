@@ -34,6 +34,19 @@ struct MobileButton: ButtonStyle {
             .opacity(enabled ? (configuration.isPressed ? 0.65 : 1) : 0.5)
     }
 }
+struct MobileActionRow: ButtonStyle {
+    let normal, pressed: MobileButton
+    func makeBody(configuration: Configuration) -> some View {
+        let style = configuration.isPressed ? pressed : normal
+        configuration.label
+            .lineLimit(nil).multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(style.inset)
+            .frame(maxWidth: .infinity, minHeight: style.size, alignment: .leading)
+            .foregroundStyle(style.fg).background(style.bg)
+            .border(style.fg, width: style.edge).contentShape(Rectangle())
+    }
+}
 struct MobileStates: ButtonStyle {
     let normal, pressed, focused, disabled, pending: MobileButton
     let busy: Bool

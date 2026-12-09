@@ -8,7 +8,7 @@ section,label{display:flex;flex-direction:column;min-width:0}span,label,button{o
 button{cursor:pointer}button:active{opacity:.65}button:focus-visible{outline:3px solid Highlight}button:disabled{opacity:.5}
 fieldset.action{border:0;margin:0;padding:0;min-inline-size:0}.action button{color:var(--fg);background:var(--bg);border:var(--edge) solid currentColor;padding:var(--inset);min-block-size:var(--size)}
 .action.states button:focus-visible{color:var(--focused-fg);background-color:var(--focused-bg);padding:var(--focused-inset);min-block-size:var(--focused-size);border-width:var(--focused-edge)}
-.action.states button:active{color:var(--pressed-fg);background-color:var(--pressed-bg);padding:var(--pressed-inset);min-block-size:var(--pressed-size);border-width:var(--pressed-edge)}
+.row-action,.row-action button{width:100%;text-align:start;white-space:normal}.row-action button:active,.action.states button:active{color:var(--pressed-fg);background-color:var(--pressed-bg);padding:var(--pressed-inset);min-block-size:var(--pressed-size);border-width:var(--pressed-edge)}
 .action.states button:disabled{color:var(--disabled-fg);background-color:var(--disabled-bg);padding:var(--disabled-inset);min-block-size:var(--disabled-size);border-width:var(--disabled-edge)}
 .action.states[data-busy] button{color:var(--pending-fg);background-color:var(--pending-bg);padding:var(--pending-inset);min-block-size:var(--pending-size);border-width:var(--pending-edge)}
 [role=separator]{align-self:stretch}svg{height:1.2em;width:1.2em;fill:currentColor}img,audio{max-width:100%}
