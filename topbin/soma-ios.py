@@ -71,7 +71,7 @@ def package_swift(source, destination, resources):
     destination.write_text(re.sub(declaration, font, source.read_text(), flags=re.MULTILINE))
 
 
-def watch_project(project, swift, identifier, privacy, simulator, feed_url=None):
+def watch_project(project, swift, identifier, privacy, simulator, feed_url=None, icon=None):
     project.mkdir()
     app = project / "App"
     app.mkdir()
@@ -92,6 +92,15 @@ def watch_project(project, swift, identifier, privacy, simulator, feed_url=None)
     if simulator:
         props["SomaMobileTarget"] = "simulator"
     host = target("SomaWatch", "application", identifier, ["App"], props)
+    if icon and icon.is_file():
+        catalog = app / "Assets.xcassets" / "AppIcon.appiconset"
+        catalog.mkdir(parents=True)
+        shutil.copyfile(icon, catalog / "Icon.png")
+        info = dict(version=1, author="soma")
+        (catalog.parent / "Contents.json").write_text(json.dumps(dict(info=info)))
+        (catalog / "Contents.json").write_text(json.dumps(dict(info=info, images=[
+            dict(filename="Icon.png", platform="watchos", idiom="universal", size="1024x1024")])))
+        host["settings"]["base"]["ASSETCATALOG_COMPILER_APPICON_NAME"] = "AppIcon"
     if face.is_file():
         shared = project / "Face"
         shared.mkdir()
@@ -182,7 +191,7 @@ def main():
         privacy = privacy_settings(source, generated)
         if watch:
             project = work / "project"
-            watch_project(project, swift, identifier, privacy, not args.device_project, feed_url)
+            watch_project(project, swift, identifier, privacy, not args.device_project, feed_url, source.with_suffix(".watch-icon.png"))
             if args.device_project:
                 project.rename(output)
                 print(output / "SomaWatch.xcodeproj")

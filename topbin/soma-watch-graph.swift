@@ -9,6 +9,12 @@ private struct GraphFeed: Decodable {
         let rgb: UInt32
         let waiting: Bool?
     }
+    struct Edge: Decodable {
+        let source, target: String
+        let rgb: UInt32
+        let width: Double
+    }
+    let edges: [Edge]?
     let version: Int
     let nodes: [Node]
     let metrics: [String: Int]
@@ -31,6 +37,7 @@ private struct GraphFeed: Decodable {
         let feed = try JSONDecoder().decode(Self.self, from: data)
         let ids = Set(feed.nodes.map(\.id))
         guard feed.version == 1, ids.count == feed.nodes.count, feed.metrics[SomaGraphModel.metric] != nil,
+              (feed.edges ?? []).allSatisfy({ ids.contains($0.source) && ids.contains($0.target) && $0.width > 0 }),
               feed.nodes.allSatisfy({ $0.parent.map(ids.contains) ?? true }) else { throw URLError(.cannotParseResponse) }
         // An ETag by itself does not imply that a server supports waiting.
         let tag = http.value(forHTTPHeaderField: "X-Soma-Graph-Wait") == "20"
@@ -42,6 +49,7 @@ private struct GraphFeed: Decodable {
 #if !SOMA_WIDGET_EXTENSION
 private struct GraphDrawing: View {
     let nodes: [GraphFeed.Node]
+    let edges: [GraphFeed.Edge]?
     let labels: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -70,19 +78,27 @@ private struct GraphDrawing: View {
                         y: size.height / 2 - 3 + (node.y - (y1 + y0) / 2) * scale)
             }
             let points = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, point($0)) })
-            var edges = Path()
-            for node in nodes {
-                if let parent = node.parent, let start = points[parent] {
-                    edges.move(to: start)
-                    edges.addLine(to: point(node))
+            func color(_ rgb: UInt32) -> Color {
+                Color(red: Double(rgb >> 16 & 255) / 255, green: Double(rgb >> 8 & 255) / 255,
+                      blue: Double(rgb & 255) / 255)
+            }
+            func line(_ from: String, _ to: String, _ ink: Color, _ width: Double) {
+                guard let start = points[from], let end = points[to] else { return }
+                var path = Path()
+                path.move(to: start)
+                path.addLine(to: end)
+                context.stroke(path, with: .color(ink), lineWidth: width)
+            }
+            if let edges {
+                for edge in edges { line(edge.source, edge.target, color(edge.rgb), edge.width) }
+            } else {
+                for node in nodes {
+                    if let parent = node.parent { line(parent, node.id, .secondary, 1) }
                 }
             }
-            context.stroke(edges, with: .color(.secondary), lineWidth: 1)
             for node in nodes {
                 let p = point(node)
-                let color = Color(red: Double(node.rgb >> 16 & 255) / 255,
-                                  green: Double(node.rgb >> 8 & 255) / 255,
-                                  blue: Double(node.rgb & 255) / 255)
+                let color = color(node.rgb)
                 let dot = Path(ellipseIn: CGRect(x: p.x-4, y: p.y-4, width: 8, height: 8))
                 if node.waiting == true {
                     let amount = pulse ?? 0
@@ -124,7 +140,7 @@ struct SomaGraphView: View {
     var body: some View {
         VStack(spacing: 1) {
             if let feed {
-                let graph = GraphDrawing(nodes: feed.nodes, labels: labels)
+                let graph = GraphDrawing(nodes: feed.nodes, edges: feed.edges, labels: labels)
                 if hasLabelAction {
                     graph.contentShape(Rectangle()).onTapGesture(count: 2, perform: toggle)
                 } else {
