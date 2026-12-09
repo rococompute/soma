@@ -7,6 +7,7 @@ private struct GraphFeed: Decodable {
         let parent: String?
         let x, y: Double
         let rgb: UInt32
+        let waiting: Bool?
     }
     let version: Int
     let nodes: [Node]
@@ -43,7 +44,22 @@ private struct GraphDrawing: View {
     let nodes: [GraphFeed.Node]
     let labels: Bool
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isLuminanceReduced) private var dimmed
+    @Environment(\.scenePhase) private var phase
+
     var body: some View {
+        if !reduceMotion && !dimmed && phase != .background && nodes.contains(where: { $0.waiting == true }) {
+            TimelineView(.animation(minimumInterval: 1.0 / 24)) { timeline in
+                let time = timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.6)
+                drawing(pulse: (1 - cos(time * 2 * .pi / 1.6)) / 2)
+            }
+        } else {
+            drawing(pulse: nil)
+        }
+    }
+
+    private func drawing(pulse: Double?) -> some View {
         Canvas { context, size in
             guard let x0 = nodes.map(\.x).min(), let x1 = nodes.map(\.x).max(),
                   let y0 = nodes.map(\.y).min(), let y1 = nodes.map(\.y).max() else { return }
@@ -67,7 +83,15 @@ private struct GraphDrawing: View {
                 let color = Color(red: Double(node.rgb >> 16 & 255) / 255,
                                   green: Double(node.rgb >> 8 & 255) / 255,
                                   blue: Double(node.rgb & 255) / 255)
-                context.fill(Path(ellipseIn: CGRect(x: p.x-4, y: p.y-4, width: 8, height: 8)), with: .color(color))
+                let dot = Path(ellipseIn: CGRect(x: p.x-4, y: p.y-4, width: 8, height: 8))
+                if node.waiting == true {
+                    let amount = pulse ?? 0
+                    context.fill(dot, with: .color(color.opacity(1 - 0.60 * amount)))
+                    let border = StrokeStyle(lineWidth: 3.5 - 2 * amount, dash: pulse == nil ? [2, 2] : [])
+                    context.stroke(dot, with: .color(color.opacity(1 - 0.45 * amount)), style: border)
+                } else {
+                    context.fill(dot, with: .color(color))
+                }
                 if labels && !node.label.isEmpty {
                     let text = context.resolve(Text(verbatim: String(node.label.prefix(22))).font(.system(size: 10)))
                     let half = min(size.width / 2, text.measure(in: size).width / 2)
