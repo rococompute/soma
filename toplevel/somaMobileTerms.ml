@@ -60,7 +60,7 @@ let js_string value =
     | c -> Buffer.add_char b c) value;
   Buffer.add_char b '"'; Buffer.contents b
 
-let model_backend ?(web=false) env model =
+let model_backend ?(web=false) ?(snapshot=false) env model =
   let is gr i = GlobRef.CanOrd.equal gr (GlobRef.IndRef i) in
   let core n = Rocqlib.lib_ref ("core." ^ n ^ ".type") in
   let string = core "string" and lists = core "list" and bools = core "bool" in
@@ -114,6 +114,14 @@ let model_backend ?(web=false) env model =
     | Constr.Construct ((i,_),_),_ when is string i ->
       if web then js_string (string_value term) else caption term
     | Constr.Construct ((i,n),_),[] when is bools i -> if n=1 then "true" else "false"
+    | Constr.Construct ((i,1),_),[summary;layout] when snapshot && is (named "Soma.Mobile.display_snapshot") i ->
+      "SomaSnapshot(summary: " ^ emit summary ^ ", layout: " ^ emit layout ^ ")"
+    | Constr.Construct ((i,1),_),[_;inline;circular;rectangular] when snapshot && is (named "Soma.Mobile.face_layout") i ->
+      "SomaSnapshot.Layout(inline: " ^ emit inline ^ ", circular: " ^ emit circular ^ ", rectangular: " ^ emit rectangular ^ ")"
+    | Constr.Construct ((i,1),_),[_;v] when snapshot && is (core "option") i -> ".some(" ^ emit v ^ ")"
+    | Constr.Construct ((i,2),_),[_] when snapshot && is (core "option") i -> "nil"
+    | Constr.Construct ((i,1),_),[_;_;label;value] when snapshot && is (core "prod") i ->
+      "SomaSnapshot.Rectangle(label: " ^ emit label ^ ", value: " ^ emit value ^ ")"
     | Constr.Construct ((i,1),_),xs when Structures.Structure.mem env i ->
       let name,fields = schema i in
       let args = List.map2 (fun (f,_) x -> f ^ ": " ^ emit x) fields xs |> String.concat ", " in

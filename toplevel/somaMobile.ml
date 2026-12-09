@@ -107,12 +107,12 @@ struct MobileScreen: View {
 
 exception Extended_widget
 
-let live_swift ?portable env main =
+let live_swift ?portable ?projection env main =
   let whd = Reduction.whd_all env in
   let model, initial, key, root = match constructor (whd main) with
     | 1, [m; i; k; r] -> m, i, k, r
     | _ -> error "expected a closed LiveApp declaration" in
-  let declarations, emit, call, nested_types = model_backend env model in
+  let declarations, emit, call, nested_types = model_backend ~snapshot:(Option.is_some projection) env model in
   let state = Constr.mkRel 1 and input = Constr.mkRel 2 in
   let key = match constructor (whd key) with
     | 1, [_; s] -> emit s
@@ -166,6 +166,12 @@ let live_swift ?portable env main =
       photo := ui.photo; audio := ui.audio; upload := ui.uploads;
       ui.view, ui.fonts, ui.previews in
   let records = match portable with Some ui -> ui.records | None -> nested_types () in
+  let publisher, publish = match projection with
+    | None -> "", ""
+    | Some project ->
+      "\n#if SOMA_WATCH_FACE\n    private func publishSnapshot() {\n        SomaLiveFace.publish(" ^
+        call project [state] ^ ")\n    }\n#endif\n",
+      "\n#if SOMA_WATCH_FACE\n        publishSnapshot()\n#endif" in
   let register_fonts = match fonts with [] -> "" | _ ->
     let embedded = List.map (fun (alias,data,_) ->
       "private let " ^ alias ^ " = Data(base64Encoded: \"" ^ data ^ "\")") fonts in
@@ -198,7 +204,7 @@ struct Model: Codable, Hashable {
     @Published private(set) var state: Model
     private let key: String? = %s
     private var request: Task<Void, Never>?
-
+%s
     @Published private(set) var status: [String: String] = [:]
     private var operations: [String: Task<Void, Never>] = [:]
     private var generations: [String: UUID] = [:]
@@ -216,14 +222,14 @@ struct Model: Codable, Hashable {
             state = saved
         } else {
             state = %s
-        }
+        }%s
     }
 
     func set(_ next: Model) {
         if let key, let data = try? JSONEncoder().encode(next) {
             UserDefaults.standard.set(data, forKey: "soma.mobile." + key)
         }
-        state = next
+        state = next%s
     }
 
     func send(_ address: String, payload: Payload? = nil, mime: String? = nil, operation: String? = nil, success: @escaping (String, Model) -> Model,
@@ -316,7 +322,7 @@ struct MobileScreen: View {
     %s
     var body: some Scene { WindowGroup { %s } }
 }
-|} support file_case records declarations key (emit initial) send_file view font_init (if Option.is_some portable then "NavigationStack { MobileScreen(store: store) }" else "MobileScreen(store: store)")
+|} support file_case records declarations key publisher (emit initial) publish publish send_file view font_init (if Option.is_some portable then "NavigationStack { MobileScreen(store: store) }" else "MobileScreen(store: store)")
 
 let face_layout format layout =
   let optional render term = match constructor term with
@@ -350,6 +356,7 @@ let build ~source ~vo_file =
       let head, _ = Constr.decompose_app_list (Reduction.whd_all env ty) in
       let portable = Nametab.global (Libnames.qualid_of_string "Soma.Mobile.portable_app") in
       let face_app = Nametab.global (Libnames.qualid_of_string "Soma.Mobile.complication_app") in
+      let live_face = Nametab.global (Libnames.qualid_of_string "Soma.Mobile.live_complication_app") in
       let graph_app = Nametab.global (Libnames.qualid_of_string "Soma.Mobile.graph_app") in
       let family_face = Nametab.global (Libnames.qualid_of_string "Soma.Mobile.family_complication_app") in
       let family_graph = Nametab.global (Libnames.qualid_of_string "Soma.Mobile.family_graph_app") in
@@ -413,14 +420,29 @@ let build ~source ~vo_file =
         | Constr.Ind (i, _) when GlobRef.CanOrd.equal text (GlobRef.IndRef i) ->
           let sigma, term = Evd.fresh_global env (Evd.from_env env) ref_ in
           Some (text_swift env (EConstr.to_constr sigma term))
-        | Constr.Ind (i, _) when GlobRef.CanOrd.equal live (GlobRef.IndRef i) ->
+        | Constr.Ind (i, _) when is i live || is i live_face ->
           let sigma, term = Evd.fresh_global env (Evd.from_env env) ref_ in
           let main = EConstr.to_constr sigma term in
-          (try Some (live_swift env main) with Extended_widget ->
+          let main, projection = if is i live then main,None else
+            match constructor (Reduction.whd_all env main) with
+            | 1,[model;app;title;project] ->
+              let normalize t =
+                let t = EConstr.of_constr t in
+                EConstr.to_constr sigma (Vnorm.cbv_vm env sigma t (Retyping.get_type_of env sigma t)) in
+              let initial = match constructor (Reduction.whd_all env app) with
+                | 1,[_;initial;_;_] -> initial | _ -> error "expected LiveApp" in
+              let _,emit,_,_ = model_backend ~snapshot:true env model in
+              let snapshot = emit (normalize (Constr.mkApp (project,[|initial|]))) in
+              face_source := Some (Printf.sprintf
+                "// soma-live-snapshot\nenum SomaLiveModel {\n    static let title = %s\n    static let initial = %s\n}\n"
+                (caption (normalize title)) snapshot);
+              app,Some project
+            | _ -> error "expected LiveComplicationApp" in
+          (try Some (live_swift ?projection env main) with Extended_widget ->
             match constructor (Reduction.whd_all env main) with
             | 1,[m;_;_;root] ->
               let portable = SomaMobilePortable.generate ~source ~web:false ~assets:(Hashtbl.create 4) env m root in
-              Some (live_swift ~portable env main)
+              Some (live_swift ~portable ?projection env main)
             | _ -> error "expected LiveApp")
         | Constr.Ind (i, _) when GlobRef.CanOrd.equal portable (GlobRef.IndRef i) ->
           let sigma, term = Evd.fresh_global env (Evd.from_env env) ref_ in

@@ -97,6 +97,8 @@ def watch_project(project, swift, identifier, privacy, simulator, feed_url=None)
         shared.mkdir()
         shutil.copyfile(face, shared / "Model.swift")
         runtime = "soma-watch-graph.swift" if feed_url else "soma-watch-face.swift"
+        if face.read_text().startswith("// soma-live-snapshot\n"):
+            runtime = "soma-watch-live.swift"
         shutil.copyfile(Path(__file__).with_name(runtime), shared / "Widget.swift")
         shutil.copyfile(Path(__file__).with_name("soma-watch-layout.swift"), shared / "Layout.swift")
         group = "group." + identifier

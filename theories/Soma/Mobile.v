@@ -182,6 +182,18 @@ Record live_app (M : Type) := LiveApp {
 }.
 Arguments LiveApp {M} _ _ _.
 
+Record display_snapshot := DisplaySnapshot {
+  snapshot_summary : string;
+  snapshot_layout : face_layout string
+}.
+Record live_complication_app (M : Type) := LiveComplicationApp {
+  live_application : live_app M;
+  live_face_title : string;
+  live_snapshot : M -> display_snapshot
+}.
+Arguments LiveComplicationApp {M} _ _ _.
+Definition make_live_complication_app {M} := @LiveComplicationApp M.
+
 Arguments Theme {M} _ _.
 Arguments Typography {M} _ _.
 Arguments Layout {M} _ _ _ _ _ _.
