@@ -133,7 +133,8 @@ Inductive widget (M : Type) :=
 | CancelOperation (name label : string)
 | WhenOperation (name : string) (phase : operation_phase) (child : widget M)
 | ActionStates (appearance : action_appearance) (enabled : M -> bool)
-    (operation_name : string) (child : widget M).
+    (operation_name : string) (child : widget M)
+| ScreenPalette (background text accent : color_token) (child : widget M).
 Arguments Readout {M} _.
 Arguments Entry {M} _ _ _.
 Arguments Press {M} _ _.
@@ -169,6 +170,7 @@ Arguments Operation {M} _ _.
 Arguments OperationStatus {M} _.
 Arguments CancelOperation {M} _ _.
 Arguments WhenOperation {M} _ _ _.
+Arguments ScreenPalette {M} _ _ _ _.
 Arguments ActionStates {M} _ _ _ _.
 Arguments Flexible {M}.
 Arguments Choose {M T} _ _ _ _ _.

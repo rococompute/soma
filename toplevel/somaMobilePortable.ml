@@ -64,6 +64,7 @@ let generate ~source ~web ~assets env model root =
     let data=match Hashtbl.find_opt assets path with
       | Some data -> data
       | None ->
+        if not (Sys.file_exists path) then error ("missing font asset: "^rel);
         let inputs=SomaBuildInfo.prepare_inputs ~tools:[] [path] in
         let data=try In_channel.with_open_bin path In_channel.input_all with Sys_error _->error ("missing font asset: "^rel) in
         if not (List.exists (fun prefix->String.starts_with ~prefix data) ["\000\001\000\000";"OTTO";"true"]) then
@@ -200,6 +201,9 @@ let generate ~source ~web ~assets env model root =
            ",focused:" ^ style focused "" ^ ",disabled:" ^ style disabled "" ^ ",pending:" ^ style pending "" ^
            ",busy:store.busy("^name^"))).disabled(!("^value enabled^"))"
        | _ -> error "invalid action states")
+    | 32,[_;bg;fg;accent;child] ->
+      if web then wrap ("min-height:100vh;background:"^color bg^";color:"^color fg^";accent-color:"^color accent) [render child]
+      else render child^".foregroundStyle("^color fg^").tint("^color accent^").preference(key: MobileScreenBackground.self, value: "^color bg^")"
     | _ -> error "unsupported portable widget" in
   let view=widget 0 [] None root in
   let css=Hashtbl.to_seq defaults |> List.of_seq |> List.sort compare |> List.map(fun(k,v)->k^":"^v) |> String.concat ";" in

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Package checked Soma Mobile applications for iOS and watchOS."""
 import argparse
+import base64
 import ctypes
 import json
 import os
@@ -56,11 +57,25 @@ def privacy_settings(source, swift):
     return plist
 
 
+def package_swift(source, destination, resources):
+    # Standalone Swift embeds font bytes. Packaged targets load an equivalent
+    # bundle resource so the compiler and the executable need no base64 copy.
+    def font(match):
+        name, encoded = match.groups()
+        data = base64.b64decode(encoded, validate=True)
+        ext = "otf" if data.startswith(b"OTTO") else "ttf"
+        (resources / f"{name}.{ext}").write_bytes(data)
+        return (f'private let {name} = Bundle.main.url(forResource: "{name}", withExtension: "{ext}")'
+                '.flatMap { try? Data(contentsOf: $0) }')
+    declaration = r'^private let (soma[0-9a-f]{32}) = Data\(base64Encoded: "([A-Za-z0-9+/=]+)"\)$'
+    destination.write_text(re.sub(declaration, font, source.read_text(), flags=re.MULTILINE))
+
+
 def watch_project(project, swift, identifier, privacy, simulator, feed_url=None):
     project.mkdir()
     app = project / "App"
     app.mkdir()
-    shutil.copyfile(swift, app / "App.swift")
+    package_swift(swift, app / "App.swift", app)
     face = swift.with_suffix(".complication.swift")
     targets = {}
 
@@ -174,7 +189,7 @@ def main():
             project = work / "device"
             app = project / "Sources"
             app.mkdir(parents=True)
-            shutil.copyfile(swift, app / "App.swift")
+            package_swift(swift, app / "App.swift", app)
             props = dict(privacy, UILaunchScreen={})
             target = dict(type="application", platform="iOS", deploymentTarget="17.0",
                           sources=["Sources"], info=dict(path="Info.plist", properties=props),
@@ -189,6 +204,8 @@ def main():
         sdk = subprocess.check_output(["xcrun", "--sdk", "iphonesimulator", "--show-sdk-path"], text=True).strip()
         bundle = work / output.name
         bundle.mkdir()
+        packaged = work / "PackagedApp.swift"
+        package_swift(swift, packaged, bundle)
         with (bundle / "Info.plist").open("wb") as f:
             plistlib.dump(dict(CFBundleExecutable="SomaApp", CFBundleIdentifier=identifier,
                                CFBundleName=source.stem, CFBundlePackageType="APPL",
@@ -199,7 +216,7 @@ def main():
                                **privacy), f)
         subprocess.run(["xcrun", "--sdk", "iphonesimulator", "swiftc", "-parse-as-library",
                         "-target", arch + "-apple-ios17.0-simulator", "-sdk", sdk,
-                        "-O", str(swift), "-o", str(bundle / "SomaApp")], check=True)
+                        "-O", str(packaged), "-o", str(bundle / "SomaApp")], check=True)
         subprocess.run(["codesign", "--force", "--sign", "-", str(bundle)], check=True)
         publish(bundle, output, identifier)
     print(output)

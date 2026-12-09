@@ -2,6 +2,13 @@ let common = {swift|
 import UIKit
 import CoreText
 
+struct MobileScreenBackground: PreferenceKey {
+    static let defaultValue: Color? = nil
+    static func reduce(value: inout Color?, nextValue: () -> Color?) {
+        value = nextValue() ?? value
+    }
+}
+
 struct MobileType: ViewModifier {
     let family: String?
     var points: CGFloat

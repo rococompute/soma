@@ -167,8 +167,11 @@ let live_swift ?portable env main =
       ui.view, ui.fonts, ui.previews in
   let records = match portable with Some ui -> ui.records | None -> nested_types () in
   let register_fonts = match fonts with [] -> "" | _ ->
-    "func registerSomaFonts() {\n" ^ String.concat "\n" (List.map (fun (_,data,_) ->
-      "if let bytes = Data(base64Encoded: \"" ^ data ^ "\"), let provider = CGDataProvider(data: bytes as CFData), let font = CGFont(provider) { CTFontManagerRegisterGraphicsFont(font, nil) }") fonts) ^ "\n}" in
+    let embedded = List.map (fun (alias,data,_) ->
+      "private let " ^ alias ^ " = Data(base64Encoded: \"" ^ data ^ "\")") fonts in
+    String.concat "\n" embedded ^ "\nfunc registerSomaFonts() {\n" ^
+      String.concat "\n" (List.map (fun (alias,_,_) ->
+        "if let bytes = " ^ alias ^ ", let provider = CGDataProvider(data: bytes as CFData), let font = CGFont(provider) { CTFontManagerRegisterGraphicsFont(font, nil) }") fonts) ^ "\n}" in
   let font_init = if fonts=[] then "" else "init() { registerSomaFonts() }" in
   let support = String.concat "\n" [
     register_fonts; SomaMobileViews.common; (if preview then SomaMobileViews.preview else "");
@@ -304,6 +307,7 @@ struct MobileScreen: View {
 %s
         }
         .padding()
+        .backgroundPreferenceValue(MobileScreenBackground.self) { ($0 ?? .clear).ignoresSafeArea() }
     }
 }
 
