@@ -3578,3 +3578,29 @@ A graph app can use `FamilyGraphApp graph layout` with `MetricFormat prefix
 suffix` in place of each value. For example, the inline slot can show
 “Agents: 3”, the circular slot “3”, and the rectangular slot “Running agents”
 above “3”. Each reads the same timeline entry.
+
+#### Complications derived from a LiveApp model
+
+Wrap a styled screen with `make_live_complication_app screen title project`.
+The projection receives the LiveApp's current model and returns
+`DisplaySnapshot summary (FaceLayout inline circular rectangular)`.
+Inline and circular values are optional strings. The rectangular value is
+an optional pair of label and value strings. Each absent family displays
+the summary. The projection uses the same supported model expressions as
+the LiveApp's controls, including record fields, string operations and
+conditionals.
+
+Before the first launch the widget renders the projection of the initial
+model. When the host starts it projects the state it actually loads,
+including a restored model when the LiveApp has a persistence key. Updates
+through the store publish the resulting snapshot. The host atomically
+replaces one App Group file when its contents change, then asks WidgetKit
+to reload. The widget can read the last published snapshot with the host
+closed. WidgetKit schedules when the face refreshes.
+
+See `examples/example_files/watch_live_face/watch_live_face.soma` for a
+styled action row, dynamic family layouts and summary fallback. Use
+`soma watch` for simulator packaging or `--device-project` for a signable
+project. Configure a development team that can provision the generated
+App Group for both targets. Run `dev/watch-live-test/check.sh <simulator-UDID>`
+on a booted watch simulator to exercise the host and extension.

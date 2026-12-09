@@ -1,0 +1,25 @@
+Require Import Mobile.
+
+Record model := Model { value : string; detailed : bool }.
+
+paper := ColorToken "paper" 0 43 54.
+ink := ColorToken "ink" 238 232 213.
+accent := ColorToken "accent" 38 139 210.
+gap := SpaceToken "gap" 4.
+line := BorderToken "line" 1.
+normal := Variant ink paper line gap (SizeToken "row" 36).
+pressed := Variant paper accent line gap (SizeToken "row" 36).
+
+screen := LiveApp (Model "Ready" false) None
+  (ScreenPalette paper ink accent (LeadingColumn gap gap [
+    Readout value,
+    ActionRow "Advance" normal pressed
+      (fun m => Model (String.append (value m) "!") true),
+    ActionRow "Summary only" normal pressed (fun m => Model (value m) false)])).
+
+project (m : model) := DisplaySnapshot (value m)
+  (if detailed m then FaceLayout (Some (String.append "Now " (value m)))
+     (Some (value m)) (Some ("Status", value m))
+   else FaceLayout None None None).
+
+main := make_live_complication_app screen "Live status" project.

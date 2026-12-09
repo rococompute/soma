@@ -11,7 +11,9 @@ struct SomaFamilyFace: View {
     let summary: String
     let layout: SomaFaceLayout
     @Environment(\.widgetFamily) private var family
-    var body: some View {
+    var body: some View { content(for: family) }
+
+    @ViewBuilder func content(for family: WidgetFamily) -> some View {
         switch family {
         case .accessoryInline:
             Text(verbatim: layout.inline ?? summary)
