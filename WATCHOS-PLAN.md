@@ -2,7 +2,10 @@
 
 Status: watch packaging and opt-in finite-state complications are implemented.
 See the Apple Watch section in GRADUAL.md for commands and supported families.
-Physical-device validation remains open.
+On the watchOS 26.2 Series 11 simulator, the Activity Digital face displayed
+the counter in its top-left slot. Tapping it opened the app, and incrementing
+the counter changed the face from 1 to 2. The unsigned device project also
+builds. Physical-device installation remains open.
 
 ## Goal
 
