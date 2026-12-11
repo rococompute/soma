@@ -30,6 +30,33 @@ url=https://example.test/graph
 for bundle in "$work/graph.app" "$work/graph.app/PlugIns/SomaWidget.appex"; do
     test "$(plutil -extract SomaGraphURL raw "$bundle/Info.plist")" = "$url"
 done
+printf 'Require Import Mobile.\nmain := GraphVoice (GraphApp "Network" "workers" "Workers" false negb).\n' > "$work/voice.soma"
+echo 0123456789abcdef0123456789abcdef > "$work/key"
+pin=sha256/TRkYPPfS5N7J9v21//8FDW+/RZ6fO3nLF+HPhAoRtBY=
+voice=https://192.168.1.20:18770/voice
+if "$soma" watch "$work/voice.soma" --feed-url "$url" --output "$work/voice.app" >"$work/error" 2>&1; then
+    echo 'accepted a voice graph with no voice endpoint' >&2; exit 1
+fi
+grep -q 'needs --voice-url, --voice-pin and --voice-key-file' "$work/error"
+if "$soma" watch "$work/voice.soma" --feed-url "$url" --voice-url "http://192.168.1.20/voice" --voice-pin "$pin" \
+    --voice-key-file "$work/key" --output "$work/voice.app" >"$work/error" 2>&1; then
+    echo 'accepted a plain-HTTP voice endpoint' >&2; exit 1
+fi
+grep -q 'must be an https:// URL' "$work/error"
+if "$soma" watch "$work/graph.soma" --feed-url "$url" --voice-url "$voice" --output "$work/voice.app" >"$work/error" 2>&1; then
+    echo 'accepted voice options for a graph without voice' >&2; exit 1
+fi
+grep -q 'apply only to a Mobile.GraphVoice' "$work/error"
+"$soma" watch "$work/voice.soma" --feed-url "$url" --voice-url "$voice" --voice-pin "$pin" \
+    --voice-key-file "$work/key" --output "$work/voice.app"
+test "$(plutil -extract SomaVoiceURL raw "$work/voice.app/Info.plist")" = "$voice"
+test "$(plutil -extract SomaVoicePin raw "$work/voice.app/Info.plist")" = "$pin"
+test "$(plutil -extract SomaVoiceKey raw "$work/voice.app/Info.plist")" = "$(cat "$work/key")"
+plutil -extract NSMicrophoneUsageDescription raw "$work/voice.app/Info.plist" >/dev/null
+# The complication never holds the key.
+if plutil -extract SomaVoiceKey raw "$work/voice.app/PlugIns/SomaWidget.appex/Info.plist" >/dev/null 2>&1; then
+    echo 'copied the voice key into the complication' >&2; exit 1
+fi
 styles=$examples/watch_styles
 for platform in ios watch; do
     "$soma" "$platform" "$styles/watch_styles.soma" --output "$work/styles-$platform.app"

@@ -169,6 +169,9 @@ struct SomaGraphView: View {
             if let feed {
                 let graph = GraphDrawing(nodes: feed.nodes, edges: feed.edges, labels: labels)
                     .modifier(GraphHoldFeedback())
+                #if SOMA_WATCH_VOICE
+                    .modifier(GraphVoiceHold())
+                #endif
                 if hasLabelAction {
                     graph.contentShape(Rectangle()).onTapGesture(count: 2, perform: toggle)
                 } else {

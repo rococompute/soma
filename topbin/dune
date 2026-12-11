@@ -72,7 +72,7 @@
 (install
  (section libexec)
  (package soma-runtime)
- (files (somaInsert.exe as soma-insert) (soma-ios.py as soma-ios) soma-watch-face.swift soma-watch-live.swift soma-watch-graph.swift soma-watch-layout.swift))
+ (files (somaInsert.exe as soma-insert) (soma-ios.py as soma-ios) soma-watch-face.swift soma-watch-live.swift soma-watch-graph.swift soma-watch-voice.swift soma-watch-layout.swift))
 
 (executable
  (name rocqnative)

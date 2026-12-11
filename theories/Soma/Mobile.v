@@ -83,6 +83,14 @@ Inductive hold_feedback_graph :=
 | GraphHoldFeedback (graph : graph_app)
 | FamilyGraphHoldFeedback (graph : family_graph_app).
 
+(** Hold the graph to talk. Recording starts with a haptic after a half-second
+    press and is sent when the press ends; the reply plays and stays on screen
+    until tapped. [soma watch] takes the HTTPS endpoint, the SPKI pin of its
+    certificate and its bearer key as build options. *)
+Inductive voice_graph :=
+| GraphVoice (graph : graph_app)
+| FamilyGraphVoice (graph : family_graph_app).
+
 (** A controlled text field. The simulator calls [text_update] with the
     edited text and current model for each change. The backend lowers these
     functions directly and supports records of UTF-8 strings. *)

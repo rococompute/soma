@@ -71,7 +71,28 @@ def package_swift(source, destination, resources):
     destination.write_text(re.sub(declaration, font, source.read_text(), flags=re.MULTILINE))
 
 
-def watch_project(project, swift, identifier, privacy, simulator, feed_url=None, icon=None):
+def voice_settings(args, voice):
+    """The push-to-talk endpoint of a Mobile.GraphVoice, or None."""
+    given = [args.voice_url, args.voice_pin, args.voice_key_file]
+    if not voice:
+        if any(value is not None for value in given):
+            raise ValueError("--voice-url, --voice-pin and --voice-key-file apply only to a Mobile.GraphVoice")
+        return None
+    if any(value is None for value in given):
+        raise ValueError("a Mobile.GraphVoice needs --voice-url, --voice-pin and --voice-key-file "
+                         "(agora prints the URL and pin with: node agora/watch/voice.cjs --info)")
+    url = urlsplit(args.voice_url)
+    if url.scheme != "https" or not url.hostname or url.username or url.password or url.query or url.fragment:
+        raise ValueError("--voice-url must be an https:// URL without credentials, query or fragment")
+    if not re.fullmatch(r"sha256/[A-Za-z0-9+/]{43}=", args.voice_pin):
+        raise ValueError("--voice-pin must be the certificate's SPKI pin, sha256/ and 44 base64 characters")
+    key = args.voice_key_file.read_text().strip()
+    if not re.fullmatch(r"[\x21-\x7e]{16,512}", key):
+        raise ValueError(f"{args.voice_key_file}: expected one bearer key of 16 to 512 printable characters")
+    return dict(SomaVoiceURL=args.voice_url, SomaVoicePin=args.voice_pin, SomaVoiceKey=key)
+
+
+def watch_project(project, swift, identifier, privacy, simulator, feed_url=None, icon=None, voice=None):
     project.mkdir()
     app = project / "App"
     app.mkdir()
@@ -135,6 +156,15 @@ def watch_project(project, swift, identifier, privacy, simulator, feed_url=None,
                     "com.apple.security.application-groups": [group]})
             targets[name]["settings"]["base"]["SWIFT_ACTIVE_COMPILATION_CONDITIONS"] = "$(inherited) " + flag
         extension["settings"]["base"]["SKIP_INSTALL"] = "YES"
+    if voice:
+        # Only the app records and talks; the complication never sees the key.
+        shutil.copyfile(Path(__file__).with_name("soma-watch-voice.swift"), app / "Voice.swift")
+        props.update(voice)
+        props.setdefault("NSMicrophoneUsageDescription", "Record what you say while you hold the graph.")
+        # The endpoint is a home-network address; the app pins its certificate itself.
+        props.setdefault("NSAppTransportSecurity", {})["NSAllowsLocalNetworking"] = True
+        conditions = host["settings"]["base"].get("SWIFT_ACTIVE_COMPILATION_CONDITIONS", "$(inherited)")
+        host["settings"]["base"]["SWIFT_ACTIVE_COMPILATION_CONDITIONS"] = conditions + " SOMA_WATCH_VOICE"
     spec = dict(name="SomaWatch", targets=targets,
                 schemes={"SomaWatch": {"build": {"targets": {"SomaWatch": "all"}}}})
     (project / "project.json").write_text(json.dumps(spec, indent=2))
@@ -149,6 +179,9 @@ def main():
     parser.add_argument("--bundle-id", help="reverse-DNS application identifier")
     if watch:
         parser.add_argument("--feed-url", help="HTTP(S) endpoint for a Mobile.GraphApp")
+        parser.add_argument("--voice-url", help="HTTPS push-to-talk endpoint for a Mobile.GraphVoice")
+        parser.add_argument("--voice-pin", help="sha256/ SPKI pin of the voice endpoint's certificate")
+        parser.add_argument("--voice-key-file", type=Path, help="file holding the voice endpoint's bearer key")
     destinations = parser.add_mutually_exclusive_group()
     destinations.add_argument("--device-project", type=Path, help="create a new signable Xcode project directory (requires XcodeGen)")
     destinations.add_argument("--output", type=Path, help="destination .app (default: beside source)")
@@ -190,8 +223,10 @@ def main():
             parser.error("--feed-url applies only to a Mobile.GraphApp")
         privacy = privacy_settings(source, generated)
         if watch:
+            voice = voice_settings(args, "// soma-requires: watch-voice" in generated.splitlines())
             project = work / "project"
-            watch_project(project, swift, identifier, privacy, not args.device_project, feed_url, source.with_suffix(".watch-icon.png"))
+            watch_project(project, swift, identifier, privacy, not args.device_project, feed_url,
+                          source.with_suffix(".watch-icon.png"), voice)
             if args.device_project:
                 project.rename(output)
                 print(output / "SomaWatch.xcodeproj")
