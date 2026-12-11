@@ -170,7 +170,7 @@ struct SomaGraphView: View {
                 let graph = GraphDrawing(nodes: feed.nodes, edges: feed.edges, labels: labels)
                     .modifier(GraphHoldFeedback())
                 #if SOMA_WATCH_VOICE
-                    .modifier(GraphVoiceHold())
+                    .modifier(GraphVoiceTap())
                 #endif
                 if hasLabelAction {
                     graph.contentShape(Rectangle()).onTapGesture(count: 2, perform: toggle)

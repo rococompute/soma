@@ -1,7 +1,7 @@
 #!/bin/sh
-# Hold-to-talk on a Mobile.GraphVoice app in a watch simulator, against a
+# Tap-to-talk on a Mobile.GraphVoice app in a watch simulator, against a
 # stand-in endpoint: recording, pinned TLS, reply display, refusal, a wrong
-# certificate and a tap-length press. Pass a booted Apple Watch simulator UDID.
+# certificate and two quick taps. Pass a booted Apple Watch simulator UDID.
 set -eu
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -62,7 +62,7 @@ action Refused refuse
 test "$(requests)" = 2
 action WrongCertificate wrong-cert
 test "$(requests)" = 2  # The app refused the handshake before sending anything.
-action ShortPress reply
+action QuickTaps reply
 test "$(requests)" = 2
 python3 - "$work/requests.log" <<'PY'
 import json, sys
@@ -71,4 +71,4 @@ for line in open(sys.argv[1]):
     assert r == {"path": "/voice", "type": "audio/mp4", "authorized": True, "bytes": r["bytes"], "ftyp": True}, r
     assert r["bytes"] > 1000, r
 PY
-echo 'Watch hold-to-talk checks passed'
+echo 'Watch tap-to-talk checks passed'

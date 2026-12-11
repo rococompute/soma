@@ -11,7 +11,12 @@ final class Voice: XCTestCase {
 
     private func talk(expecting text: String) {
         let (app, graph) = host()
-        graph.press(forDuration: 4)
+        graph.tap()
+        let status = app.descendants(matching: .any)["voice-status"]
+        XCTAssertTrue(status.waitForExistence(timeout: 10))
+        XCTAssertTrue(status.label.hasPrefix("Listening"), status.label)
+        sleep(2)
+        graph.tap()
         let reply = app.descendants(matching: .any)["voice-reply"]
         XCTAssertTrue(reply.waitForExistence(timeout: 30))
         XCTAssertTrue(reply.label.contains(text), reply.label)
@@ -24,10 +29,11 @@ final class Voice: XCTestCase {
     func testRefused() { talk(expecting: "RPC mode") }
     func testWrongCertificate() { talk(expecting: "certificate doesn't match") }
 
-    func testShortPress() {
+    func testQuickTaps() {
         let (app, graph) = host()
-        graph.press(forDuration: 0.2)
-        XCTAssertFalse(app.descendants(matching: .any)["voice-status"].waitForExistence(timeout: 3))
+        graph.doubleTap()
+        sleep(3)
+        XCTAssertFalse(app.descendants(matching: .any)["voice-status"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["voice-reply"].exists)
         app.terminate()
     }

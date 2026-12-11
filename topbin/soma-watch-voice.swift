@@ -1,6 +1,6 @@
-// Push-to-talk for a Mobile.GraphVoice watch app. `soma watch` adds this file
+// Tap-to-talk for a Mobile.GraphVoice watch app. `soma watch` adds this file
 // to the app target only, with the endpoint, its SPKI pin and its bearer key
-// in Info.plist. Hold the graph for half a second to record and lift to send;
+// in Info.plist. Tap the graph to start recording and tap again to send;
 // the endpoint answers {"heard", "reply", "audio": {"type", "data"}}.
 import AVFoundation
 import CryptoKit
@@ -88,7 +88,7 @@ private final class VoiceClient: NSObject, URLSessionDelegate {
     }
 }
 
-@MainActor final class SomaVoice: NSObject, ObservableObject, AVAudioPlayerDelegate {
+@MainActor final class SomaVoice: NSObject, ObservableObject, AVAudioPlayerDelegate, AVAudioRecorderDelegate {
     enum Phase: Equatable {
         case idle, listening, thinking
         case answer(String, playing: Bool)
@@ -98,28 +98,38 @@ private final class VoiceClient: NSObject, URLSessionDelegate {
     @Published private(set) var phase = Phase.idle
     private let client = VoiceEndpoint.configured.map { VoiceClient(endpoint: $0) }
     private let recording = FileManager.default.temporaryDirectory.appendingPathComponent("soma-voice.m4a")
-    private var held = false
+    // Set while a tap is starting a recording (asking for the microphone).
+    private var starting = false
     private var started = Date()
     private var recorder: AVAudioRecorder?
     private var player: AVAudioPlayer?
 
-    func press() {
-        held = true
+    /// One tap starts listening; the next sends what was recorded. VoiceOver's
+    /// "Talk" action does the same.
+    func toggle() {
         switch phase {
-        case .listening, .thinking: return
-        default: break
+        case .listening: finish()
+        case .thinking: return
+        default:
+            if starting { starting = false; return }  // A second tap before the microphone opened.
+            stopPlayback()
+            phase = .idle
+            starting = true
+            Task { await record() }
         }
-        stopPlayback()
-        phase = .idle
-        Task { await record() }
     }
 
-    func release() {
-        held = false
+    /// Send what is being recorded, if anything; the app is leaving the screen.
+    func stop() {
+        starting = false
+        if phase == .listening { finish() }
+    }
+
+    private func finish() {
         guard phase == .listening, let recorder else { return }
         recorder.stop()
         self.recorder = nil
-        // A tap-length hold is not a question.
+        // Two quick taps are not a question.
         guard Date().timeIntervalSince(started) >= 0.4 else {
             phase = .idle
             deactivate()
@@ -128,11 +138,6 @@ private final class VoiceClient: NSObject, URLSessionDelegate {
         WKInterfaceDevice.current().play(.stop)
         phase = .thinking
         Task { await send() }
-    }
-
-    /// VoiceOver's "Talk" action: start, or send what was recorded.
-    func toggle() {
-        if phase == .listening { release() } else { press() }
     }
 
     func dismiss() {
@@ -145,7 +150,8 @@ private final class VoiceClient: NSObject, URLSessionDelegate {
         guard await AVAudioApplication.requestRecordPermission() else {
             return fail("Allow the microphone for this app in Settings.")
         }
-        guard held else { return }
+        guard starting else { return }
+        starting = false
         do {
             let audio = AVAudioSession.sharedInstance()
             try audio.setCategory(.playAndRecord, mode: .default)
@@ -153,6 +159,7 @@ private final class VoiceClient: NSObject, URLSessionDelegate {
             let recorder = try AVAudioRecorder(url: recording, settings: [
                 AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 16_000, AVNumberOfChannelsKey: 1,
                 AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue])
+            recorder.delegate = self
             guard recorder.record(forDuration: 60) else { throw CocoaError(.fileWriteUnknown) }
             self.recorder = recorder
             started = Date()
@@ -213,6 +220,13 @@ private final class VoiceClient: NSObject, URLSessionDelegate {
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
+    // The recording reached its 60-second limit: send it as if tapped.
+    nonisolated func audioRecorderDidFinishRecording(_ recorder: AVAudioRecorder, successfully flag: Bool) {
+        Task { @MainActor in
+            if self.recorder === recorder { finish() }
+        }
+    }
+
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         Task { @MainActor in
             guard self.player != nil else { return }
@@ -231,7 +245,7 @@ private struct VoiceStatus: View {
         case .idle:
             EmptyView()
         case .listening:
-            badge("Listening") { Image(systemName: "mic.fill").foregroundStyle(.red) }
+            badge("Listening · tap to send") { Image(systemName: "mic.fill").foregroundStyle(.red) }
         case .thinking:
             badge("Thinking") { ProgressView().frame(width: 16, height: 16) }
         case .answer(let text, let playing):
@@ -274,23 +288,16 @@ private struct VoiceStatus: View {
     }
 }
 
-/// Record while the graph is held past half a second; send when the press ends.
-struct GraphVoiceHold: ViewModifier {
+/// Tap the graph to start listening and tap again to send.
+struct GraphVoiceTap: ViewModifier {
     @StateObject private var voice = SomaVoice()
-    @GestureState private var holding = false
     @Environment(\.scenePhase) private var scene
 
     func body(content: Content) -> some View {
         content
             .contentShape(Rectangle())
-            .simultaneousGesture(
-                LongPressGesture(minimumDuration: 0.5)
-                    .sequenced(before: DragGesture(minimumDistance: 0))
-                    .updating($holding) { value, state, _ in
-                        if case .second(true, _) = value { state = true }
-                    })
-            .onChange(of: holding) { _, held in held ? voice.press() : voice.release() }
-            .onChange(of: scene) { _, phase in if phase != .active { voice.release() } }
+            .simultaneousGesture(TapGesture().onEnded { voice.toggle() })
+            .onChange(of: scene) { _, phase in if phase == .background { voice.stop() } }
             .accessibilityAction(named: Text("Talk")) { voice.toggle() }
             .overlay { VoiceStatus(voice: voice) }
     }
