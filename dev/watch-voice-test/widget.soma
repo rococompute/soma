@@ -1,0 +1,26 @@
+Require Import Mobile.
+
+(* A microphone on a navigated screen of a LiveApp with a complication:
+   each transcript is appended to the log once; a refusal or failure is
+   shown in the status. *)
+Record model := Model { log : string; status : string }.
+
+talk := WatchRoute "talk" (fun s : string => s) (fun s => String.eqb s "now") (fun s => s).
+
+talk_screen (_ : string) : widget model := Column [
+  VoiceInput
+    (fun t m => Model (String.append (log m) (String.append t ";")) "Heard")
+    (fun m => Model (log m) "Denied")
+    (fun e m => Model (log m) (String.append "Failed: " e)),
+  Readout (fun m => String.append "Log " (log m)),
+  Readout (fun m => String.append "Status " (status m))].
+
+screen := LiveApp (Model "" "Idle") None
+  (Destination talk talk_screen (Column [
+    Readout (fun m => String.append "Log " (log m)),
+    Readout (fun m => String.append "Status " (status m)),
+    RouteLink "Talk" (fun _ => locate talk "now")])).
+
+project (m : model) := DisplaySnapshot (log m) (FaceLayout (Some (log m)) None None).
+
+main := make_live_complication_app screen "Voice" project.

@@ -20,6 +20,7 @@ type output = {
   restoration : string option;
   photo : bool;
   audio : bool;
+  voice : bool;
   uploads : bool;
   previews : bool;
 }
@@ -43,7 +44,7 @@ let generate ~source ~web ~assets env model root =
   let event f=if web then "()=>set("^value f^")" else "{ store.set("^value f^") }" in
   let change f=if web then "input=>set("^call f [input;state]^")" else "{ input in store.set("^call f [input;state]^") }" in
   let defaults=Hashtbl.create 8 and routes=ref [] in
-  let seq=ref 0 and fonts=ref [] and photo=ref false and audio=ref false and uploads=ref false and previews=ref false in
+  let seq=ref 0 and fonts=ref [] and photo=ref false and audio=ref false and voice=ref false and uploads=ref false and previews=ref false in
   let token kind t =
     match args t with
     | n::vs ->
@@ -214,6 +215,10 @@ let generate ~source ~web ~assets env model root =
         style normal ""^",pressed:"^style pressed ""^"))"
     | 35,[_;title;target] when not web ->
       "NavigationLink(value:"^value target^"){Text(verbatim:"^emit title^")}.disabled(!store.accepts("^value target^"))"
+    | 38,_ when web -> error "VoiceInput needs a LiveApp built with soma watch; a PortableApp also renders in the browser"
+    | 38,[_;transcript;denied;failure] ->
+      voice:=true;
+      "SomaVoiceButton(transcript:"^change transcript^", denied:"^event denied^", failure:"^change failure^", report:{store.report("^id^",$0)})"
     | 37,[_;f;request] when not web ->
       if not (List.mem (tag request) [4;8;9]) then error "AfterSuccess expects Get, Post or Upload";
       widget ~on_success:f depth scope operation request
@@ -237,4 +242,4 @@ let generate ~source ~web ~assets env model root =
   let css=Hashtbl.to_seq defaults |> List.of_seq |> List.sort compare |> List.map(fun(k,v)->k^":"^v) |> String.concat ";" in
   { view; destinations = !destinations; restoration = !restoration; fonts = !fonts; records = records (); css_defaults = css;
     routes = String.concat ";\n" (List.rev !routes);
-    photo = !photo; audio = !audio; uploads = !uploads; previews = !previews }
+    photo = !photo; audio = !audio; voice = !voice; uploads = !uploads; previews = !previews }

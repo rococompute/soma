@@ -3630,3 +3630,58 @@ parameter opens the root. To remember the stack across launches, wrap the
 registered screens in `RestoreNavigation "stable-key"`. Restoration keeps
 the longest valid prefix when a destination disappears or its parameter
 changes. The LiveApp model's persistence key is configured independently.
+
+#### Voice input in a watch LiveApp
+
+`VoiceInput transcript denied failure` places one microphone button on any
+LiveApp screen, including a navigated destination and an app with a
+complication. Its accessibility label is **Start listening**. The first tap
+asks for the microphone if needed and then records. The watch taps and the
+button shows **Listening** once capture has actually started. Its label is
+now **Stop and send**. Tapping it again ends the recording and uploads it to
+a voice endpoint, showing **Sending** until the endpoint answers. Reaching
+the 60-second limit, leaving the screen, or the app leaving the foreground
+also sends the recording. Each recording is uploaded at most once.
+Taps while it is sending, the limit arriving with the second tap, and a
+lifecycle event arriving with the second tap do not send it again. A tap
+while the microphone is still opening abandons the recording, and so do two
+taps less than 0.4 seconds apart.
+
+Exactly one reducer runs for each recording, and then the button is idle
+again:
+
+- `transcript : string -> M -> M` receives the endpoint's transcript, for
+  example to append a message or fill in a draft.
+- `denied : M -> M` runs when microphone access is refused.
+- `failure : string -> M -> M` receives the reason for a recording failure,
+  an unreachable endpoint, a certificate mismatch, an HTTP error, or an
+  empty transcript.
+
+The microphone is released and the recording is deleted in every case.
+
+```coq
+talk_screen (_ : string) : widget model := Column [
+  VoiceInput (fun t m => Model (String.append (log m) t) "Heard")
+    (fun m => Model (log m) "Microphone denied")
+    (fun e m => Model (log m) e),
+  Readout log].
+```
+
+Using the widget is what makes the app record and talk to an endpoint.
+`soma watch` then requires the same endpoint options as a `GraphVoice`:
+`--voice-url`, `--voice-pin` and `--voice-key-file`, plus optional
+repeatable `--voice-fallback-url`. Its default microphone purpose string can
+be replaced with `microphone` in the adjacent `.ios.json`. Only the app
+target receives the runtime and the bearer key; the complication never does.
+
+The app POSTs the recording as `audio/mp4` with the bearer key, to the URL
+with `?speak=0` appended. It trusts only the pinned certificate. A response
+of `{"heard": "..."}` is enough; any `reply` or `audio` fields are ignored.
+Agora's `watch/voice.cjs` serves such an endpoint. `soma ios`, and a
+`PortableApp` (which also renders in the browser), reject the widget.
+
+On a booted watch simulator, `dev/watch-voice-test/widget.sh <UDID>` builds
+`dev/watch-voice-test/widget.soma` against a stand-in endpoint. It checks
+one recording and one transcript per take, rapid taps while sending, a
+second tap at the limit, leaving the screen, a refusing or vanished
+endpoint, and a denied microphone.

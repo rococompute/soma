@@ -2,7 +2,9 @@
 
 Serves the feed over HTTP and the voice endpoint over HTTPS with a P-256
 certificate, on 127.0.0.1 or the address given after the work directory. The file `mode` picks the voice behaviour per
-connection: reply, refuse, or wrong-cert (a different key the build doesn't pin).
+connection: reply, refuse, wrong-cert (a different key the build doesn't pin),
+transcript (only {"heard"}), slow (a transcript after four seconds) or down
+(nothing listens on the voice port, as for an endpoint that went away).
 """
 import base64
 import hashlib
@@ -12,6 +14,7 @@ import ssl
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 work = Path(sys.argv[1])
@@ -64,8 +67,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             log.write(json.dumps({"path": self.path, "type": self.headers.get("Content-Type"),
                                   "authorized": self.headers.get("Authorization") == "Bearer " + KEY,
                                   "bytes": len(body), "ftyp": body[4:8] == b"ftyp"}) + "\n")
-        if (work / "mode").read_text() == "refuse":
+        mode = (work / "mode").read_text()
+        if mode == "refuse":
             return self.send(503, b'{"error": "Gizmo isn\'t running in RPC mode; start it with gizmo/scripts/start"}')
+        if mode in ("transcript", "slow"):
+            if mode == "slow":
+                time.sleep(4)
+            return self.send(200, b'{"heard": "test"}')
         self.send(200, json.dumps({"heard": "test", "reply": "Two threads are running.",
                                    "audio": {"type": "audio/mp4", "data": AUDIO}}).encode())
 
@@ -80,9 +88,22 @@ class Voice(http.server.ThreadingHTTPServer):
         pass  # The app refusing the wrong certificate ends handshakes early.
 
 
-feed = http.server.ThreadingHTTPServer((HOST, 0), Handler)
-voice = Voice((HOST, 0), Handler)
-for server in (feed, voice):
+def serve(server):
     threading.Thread(target=server.serve_forever, daemon=True).start()
-print(json.dumps({"feed": feed.server_port, "voice": voice.server_port}), flush=True)
-threading.Event().wait()
+    return server
+
+
+feed = serve(http.server.ThreadingHTTPServer((HOST, 0), Handler))
+voice = serve(Voice((HOST, 0), Handler))
+port = voice.server_port
+print(json.dumps({"feed": feed.server_port, "voice": port}), flush=True)
+while True:
+    time.sleep(0.1)
+    down = (work / "mode").read_text() == "down"
+    if down and voice:
+        voice.shutdown()
+        voice.server_close()
+        voice = None
+    elif not down and not voice:
+        Voice.allow_reuse_address = True
+        voice = serve(Voice((HOST, port), Handler))

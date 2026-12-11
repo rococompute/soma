@@ -118,7 +118,7 @@ let live_swift ?portable ?projection env main =
     | 1, [_; s] -> emit s
     | 2, [_] -> "nil"
     | _ -> error "expected an optional persistence key" in
-  let photo = ref false and audio = ref false and upload = ref false in
+  let photo = ref false and audio = ref false and voice = ref false and upload = ref false in
   let result f = "{ input in store.set(" ^ call f [input; state] ^ ") }" in
   let event f = "{ store.set(" ^ call f [state] ^ ") }" in
   let rec widget depth indent term =
@@ -163,7 +163,7 @@ let live_swift ?portable ?projection env main =
   let view,fonts,preview = match portable with
     | None -> widget 0 12 root,[],false
     | Some (ui : SomaMobilePortable.output) ->
-      photo := ui.photo; audio := ui.audio; upload := ui.uploads;
+      photo := ui.photo; audio := ui.audio; voice := ui.voice; upload := ui.uploads;
       ui.view, ui.fonts, ui.previews in
   let destinations, restoration = match portable with
     | Some ui -> ui.destinations,ui.restoration | None -> [],None in
@@ -193,7 +193,9 @@ let live_swift ?portable ?projection env main =
         "if let bytes = " ^ alias ^ ", let provider = CGDataProvider(data: bytes as CFData), let font = CGFont(provider) { CTFontManagerRegisterGraphicsFont(font, nil) }") fonts) ^ "\n}" in
   let font_init = if fonts=[] then "" else "init() { registerSomaFonts() }" in
   let support = String.concat "\n" [
-    (if navigable then "// soma-navigation" else ""); register_fonts; SomaMobileViews.common; (if preview then SomaMobileViews.preview else "");
+    (if navigable then "// soma-navigation" else "");
+    (* The packager adds the voice runtime (SomaVoiceButton) and its endpoint settings. *)
+    (if !voice then "// soma-requires: watch-voice" else ""); register_fonts; SomaMobileViews.common; (if preview then SomaMobileViews.preview else "");
     (if !photo || !audio then "import AVFoundation\nimport UIKit" else "");
     (if !upload || !photo || !audio || preview then SomaMobileMedia.files else "");
     (if !photo then SomaMobileMedia.photo else "");

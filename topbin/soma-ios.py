@@ -83,14 +83,16 @@ def local_host(host):
 
 
 def voice_settings(args, voice):
-    """The push-to-talk endpoint of a Mobile.GraphVoice, or None."""
+    """The push-to-talk endpoint of a Mobile.GraphVoice or of a LiveApp that
+    uses Mobile.VoiceInput, or None."""
     given = [args.voice_url, args.voice_pin, args.voice_key_file]
     if not voice:
         if any(value is not None for value in given) or args.voice_fallback_url:
-            raise ValueError("--voice-url, --voice-fallback-url, --voice-pin and --voice-key-file apply only to a Mobile.GraphVoice")
+            raise ValueError("--voice-url, --voice-fallback-url, --voice-pin and --voice-key-file apply only to a Mobile.GraphVoice "
+                             "or a LiveApp that uses Mobile.VoiceInput")
         return None
     if any(value is None for value in given):
-        raise ValueError("a Mobile.GraphVoice needs --voice-url, --voice-pin and --voice-key-file "
+        raise ValueError("a Mobile.GraphVoice or Mobile.VoiceInput needs --voice-url, --voice-pin and --voice-key-file "
                          "(agora prints the URL and pin with: node agora/watch/voice.cjs --info)")
     url = urlsplit(args.voice_url)
     if url.scheme != "https" or not url.hostname or url.username or url.password or url.query or url.fragment:
@@ -181,7 +183,8 @@ def watch_project(project, swift, identifier, privacy, simulator, feed_url=None,
         # Only the app records and talks; the complication never sees the key.
         shutil.copyfile(Path(__file__).with_name("soma-watch-voice.swift"), app / "Voice.swift")
         props.update(voice)
-        props.setdefault("NSMicrophoneUsageDescription", "Record what you say after you tap the graph.")
+        props.setdefault("NSMicrophoneUsageDescription", "Record what you say after you tap the graph." if feed_url
+                         else "Record what you say after you tap the microphone.")
         # The endpoint is a home-network address; the app pins its certificate itself.
         props.setdefault("NSAppTransportSecurity", {})["NSAllowsLocalNetworking"] = True
         conditions = host["settings"]["base"].get("SWIFT_ACTIVE_COMPILATION_CONDITIONS", "$(inherited)")
@@ -215,7 +218,7 @@ def main():
         parser.add_argument("--feed-url", help="HTTP(S) endpoint for a Mobile.GraphApp")
         parser.add_argument("--feed-fallback-url", action="append",
                             help="another address of the same feed, tried when the first can't be reached (repeatable)")
-        parser.add_argument("--voice-url", help="HTTPS push-to-talk endpoint for a Mobile.GraphVoice")
+        parser.add_argument("--voice-url", help="HTTPS push-to-talk endpoint for a Mobile.GraphVoice or Mobile.VoiceInput")
         parser.add_argument("--voice-fallback-url", action="append",
                             help="another address of the same voice endpoint (same certificate and key), tried when the first can't be reached (repeatable)")
         parser.add_argument("--voice-pin", help="sha256/ SPKI pin of the voice endpoint's certificate")
@@ -249,6 +252,8 @@ def main():
         generated = swift.read_text()
         if watch and "// soma-requires: camera" in generated.splitlines():
             raise ValueError("watchOS does not support the Photo control")
+        if not watch and "// soma-requires: watch-voice" in generated.splitlines():
+            raise ValueError("Mobile.VoiceInput requires soma watch")
         graph = "// soma-requires: watch-graph" in generated.splitlines()
         feed_url = getattr(args, "feed_url", None)
         if graph:

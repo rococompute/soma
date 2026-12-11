@@ -189,11 +189,19 @@ Inductive widget (M : Type) :=
 | Destination (P : Type) (target : watch_route P) (screen : P -> widget M) (child : widget M)
 | RouteLink (title : string) (target : M -> location)
 | RestoreNavigation (key : string) (child : widget M)
-| AfterSuccess (navigate : M -> navigation) (request : widget M).
+| AfterSuccess (navigate : M -> navigation) (request : widget M)
+(** One microphone button: the first tap starts recording (asking for the
+    microphone if needed), the next sends it to the watch app's pinned voice
+    endpoint, as do the recording limit and leaving the screen. [transcript]
+    receives the endpoint's transcript once per recording; [denied] and
+    [failure] receive a refused microphone or a recording or endpoint
+    failure. [soma watch] takes the endpoint options of a [GraphVoice]. *)
+| VoiceInput (transcript : string -> M -> M) (denied : M -> M) (failure : string -> M -> M).
 Arguments Destination {M P} _ _ _.
 Arguments RouteLink {M} _ _.
 Arguments RestoreNavigation {M} _ _.
 Arguments AfterSuccess {M} _ _.
+Arguments VoiceInput {M} _ _ _.
 Arguments Readout {M} _.
 Arguments Entry {M} _ _ _.
 Arguments Press {M} _ _.

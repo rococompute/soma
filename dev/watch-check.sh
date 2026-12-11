@@ -84,6 +84,30 @@ for plist in "$work/voice.app/Info.plist" "$work/voice.app/PlugIns/SomaWidget.ap
         echo 'kept NSAllowsLocalNetworking, which disables NSAllowsArbitraryLoads' >&2; exit 1
     fi
 done
+# Mobile.VoiceInput derives the microphone and the voice endpoint from its use.
+listen=$root/dev/watch-voice-test/widget.soma
+if "$soma" watch "$listen" --output "$work/listen.app" >"$work/error" 2>&1; then
+    echo 'accepted a voice input with no voice endpoint' >&2; exit 1
+fi
+grep -q 'Mobile.VoiceInput needs --voice-url, --voice-pin and --voice-key-file' "$work/error"
+if "$soma" ios "$listen" --output "$work/listen-ios.app" >"$work/error" 2>&1; then
+    echo 'accepted a voice input outside soma watch' >&2; exit 1
+fi
+grep -q 'Mobile.VoiceInput requires soma watch' "$work/error"
+printf 'Require Import Mobile.\nRecord m := M { t : string }.\nmain := PortableApp (M "") None (VoiceInput (fun s _ => M s) (fun x => x) (fun _ x => x)).\n' > "$work/listen_web.soma"
+if "$soma" watch "$work/listen_web.soma" --output "$work/listen_web.app" >"$work/error" 2>&1; then
+    echo 'accepted a voice input in a browser app' >&2; exit 1
+fi
+grep -q 'VoiceInput needs a LiveApp built with soma watch' "$work/error"
+"$soma" watch "$listen" --voice-url "$voice" --voice-pin "$pin" --voice-key-file "$work/key" \
+    --voice-fallback-url "https://100.97.1.2:18770/voice" --output "$work/listen.app"
+test "$(plutil -extract SomaVoiceURL raw "$work/listen.app/Info.plist")" = "$voice"
+test "$(plutil -extract SomaVoiceFallbackURLs.0 raw "$work/listen.app/Info.plist")" = "https://100.97.1.2:18770/voice"
+test "$(plutil -extract NSMicrophoneUsageDescription raw "$work/listen.app/Info.plist")" = "Record what you say after you tap the microphone."
+test "$(plutil -extract NSAppTransportSecurity.NSAllowsArbitraryLoads raw "$work/listen.app/Info.plist")" = true
+if plutil -extract SomaVoiceKey raw "$work/listen.app/PlugIns/SomaWidget.appex/Info.plist" >/dev/null 2>&1; then
+    echo 'copied the voice key into the complication' >&2; exit 1
+fi
 styles=$examples/watch_styles
 for platform in ios watch; do
     "$soma" "$platform" "$styles/watch_styles.soma" --output "$work/styles-$platform.app"
