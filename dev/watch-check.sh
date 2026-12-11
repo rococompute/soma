@@ -50,6 +50,11 @@ grep -q 'apply only to a Mobile.GraphVoice' "$work/error"
 "$soma" watch "$work/voice.soma" --feed-url "$url" --voice-url "$voice" --voice-pin "$pin" \
     --voice-key-file "$work/key" --output "$work/voice.app"
 test "$(plutil -extract SomaVoiceURL raw "$work/voice.app/Info.plist")" = "$voice"
+# Home-network builds keep ATS, with only local networking allowed.
+test "$(plutil -extract NSAppTransportSecurity.NSAllowsLocalNetworking raw "$work/voice.app/Info.plist")" = true
+if plutil -extract NSAppTransportSecurity.NSAllowsArbitraryLoads raw "$work/voice.app/Info.plist" >/dev/null 2>&1; then
+    echo 'lifted ATS for a home-network build' >&2; exit 1
+fi
 test "$(plutil -extract SomaVoicePin raw "$work/voice.app/Info.plist")" = "$pin"
 test "$(plutil -extract SomaVoiceKey raw "$work/voice.app/Info.plist")" = "$(cat "$work/key")"
 plutil -extract NSMicrophoneUsageDescription raw "$work/voice.app/Info.plist" >/dev/null
@@ -57,6 +62,28 @@ plutil -extract NSMicrophoneUsageDescription raw "$work/voice.app/Info.plist" >/
 if plutil -extract SomaVoiceKey raw "$work/voice.app/PlugIns/SomaWidget.appex/Info.plist" >/dev/null 2>&1; then
     echo 'copied the voice key into the complication' >&2; exit 1
 fi
+# Fallback addresses (e.g. over Tailscale away from home): voice must stay HTTPS.
+if "$soma" watch "$work/voice.soma" --feed-url "$url" --voice-url "$voice" --voice-pin "$pin" --voice-key-file "$work/key" \
+    --voice-fallback-url "http://100.97.1.2:18770/voice" --output "$work/voice.app" >"$work/error" 2>&1; then
+    echo 'accepted a plain-HTTP voice fallback' >&2; exit 1
+fi
+grep -q 'voice-fallback-url must be an https' "$work/error"
+if "$soma" watch "$work/graph.soma" --feed-url "$url" --voice-fallback-url "https://100.97.1.2:18770/voice" \
+    --output "$work/voice.app" >"$work/error" 2>&1; then
+    echo 'accepted a voice fallback for a graph without voice' >&2; exit 1
+fi
+tailfeed=http://100.97.1.2:18767/graph
+"$soma" watch "$work/voice.soma" --feed-url "$url" --feed-fallback-url "$tailfeed" --voice-url "$voice" --voice-pin "$pin" \
+    --voice-key-file "$work/key" --voice-fallback-url "https://100.97.1.2:18770/voice" --output "$work/voice.app"
+test "$(plutil -extract SomaVoiceFallbackURLs.0 raw "$work/voice.app/Info.plist")" = "https://100.97.1.2:18770/voice"
+for plist in "$work/voice.app/Info.plist" "$work/voice.app/PlugIns/SomaWidget.appex/Info.plist"; do
+    test "$(plutil -extract SomaGraphFallbackURLs.0 raw "$plist")" = "$tailfeed"
+    # A Tailscale address isn't local to ATS, which would refuse it.
+    test "$(plutil -extract NSAppTransportSecurity.NSAllowsArbitraryLoads raw "$plist")" = true
+    if plutil -extract NSAppTransportSecurity.NSAllowsLocalNetworking raw "$plist" >/dev/null 2>&1; then
+        echo 'kept NSAllowsLocalNetworking, which disables NSAllowsArbitraryLoads' >&2; exit 1
+    fi
+done
 styles=$examples/watch_styles
 for platform in ios watch; do
     "$soma" "$platform" "$styles/watch_styles.soma" --output "$work/styles-$platform.app"

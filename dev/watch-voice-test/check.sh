@@ -2,10 +2,17 @@
 # Tap-to-talk on a Mobile.GraphVoice app in a watch simulator, against a
 # stand-in endpoint: recording, pinned TLS, reply display, refusal, a wrong
 # certificate and two quick taps. Pass a booted Apple Watch simulator UDID.
+# With --fallback the configured feed and voice addresses are unreachable and
+# the same servers are reached through the fallback addresses instead. A third
+# argument serves them on that address instead of 127.0.0.1: give a Tailscale
+# (100.64/10) address of this Mac to check that a VPN fallback, which the
+# system doesn't treat as local, is still allowed.
 set -eu
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 sim=${1:?pass a booted Apple Watch simulator UDID}
+fallback=${2:-}
+host=${3:-127.0.0.1}
 id=org.soma.test-voice-$(uuidgen | tr '[:upper:]' '[:lower:]')
 work=$(mktemp -d)
 cleanup() {
@@ -19,13 +26,22 @@ cleanup() {
 }
 trap cleanup EXIT
 cd "$work"
-python3 -u "$here/server.py" "$work" >ports 2>server.log &
+python3 -u "$here/server.py" "$work" "$host" >ports 2>server.log &
 server=$!
 while [ ! -s ports ]; do kill -0 "$server"; sleep 0.1; done
 port() { python3 -c 'import json,sys; print(json.load(open("ports"))[sys.argv[1]])' "$1"; }
 printf 'Require Import Mobile.\nmain := GraphVoice (GraphApp "Voice" "workers" "Workers" false negb).\n' > voice.soma
+feed="http://$host:$(port feed)/graph"
+voice="https://$host:$(port voice)/voice"
+if [ "$fallback" = --fallback ]; then
+    # 192.0.2.0/24 is reserved for documentation: nothing answers there.
+    set -- --feed-fallback-url "$feed" --voice-fallback-url "$voice"
+    feed=http://192.0.2.1:9/graph voice=https://192.0.2.1:9/voice
+else
+    set --
+fi
 "${SOMA:-$root/_build/install/default/bin/soma}" watch voice.soma --bundle-id "$id" \
-    --feed-url "http://127.0.0.1:$(port feed)/graph" --voice-url "https://127.0.0.1:$(port voice)/voice" \
+    --feed-url "$feed" --voice-url "$voice" "$@" \
     --voice-pin "$(cat pin)" --voice-key-file key --device-project project
 cd project
 mkdir Tests

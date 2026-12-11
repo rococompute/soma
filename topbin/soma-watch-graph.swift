@@ -19,10 +19,45 @@ private struct GraphFeed: Decodable {
     let nodes: [Node]
     let metrics: [String: Int]
 
+    /// The feed's address, then any fallbacks (`SomaGraphFallbackURLs`, e.g.
+    /// the same feed over a VPN when the watch is away from home).
+    private static let addresses: [URL] = {
+        let info = Bundle.main
+        let primary = (info.object(forInfoDictionaryKey: "SomaGraphURL") as? String).flatMap(URL.init(string:))
+        let fallbacks = (info.object(forInfoDictionaryKey: "SomaGraphFallbackURLs") as? [String] ?? []).compactMap(URL.init(string:))
+        return (primary.map { [$0] } ?? []) + fallbacks
+    }()
+    /// The address that answered last; a new request tries it first.
+    nonisolated(unsafe) private static var preferred = 0
+
     static func update(after revision: String? = nil) async throws -> (feed: Self?, revision: String?) {
-        guard let address = Bundle.main.object(forInfoDictionaryKey: "SomaGraphURL") as? String,
-              let url = URL(string: address) else { throw URLError(.badURL) }
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: revision == nil ? 12 : 35)
+        guard !addresses.isEmpty else { throw URLError(.badURL) }
+        // A long poll stays on the address that answered; a fresh request
+        // walks the others when that one can't be reached.
+        let order = revision == nil
+            ? (0..<addresses.count).map { (preferred + $0) % addresses.count } : [preferred]
+        var failure: Error = URLError(.cannotConnectToHost)
+        for index in order {
+            do {
+                let result = try await update(from: addresses[index], after: revision,
+                                              timeout: revision != nil ? 35 : addresses.count > 1 ? 6 : 12)
+                preferred = index
+                return result
+            } catch let error as URLError where unreachable(error) {
+                failure = error
+            }
+        }
+        throw failure
+    }
+
+    private static func unreachable(_ error: URLError) -> Bool {
+        [.timedOut, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed, .networkConnectionLost,
+         .notConnectedToInternet, .secureConnectionFailed, .appTransportSecurityRequiresSecureConnection]
+            .contains(error.code)
+    }
+
+    private static func update(from url: URL, after revision: String?, timeout: TimeInterval) async throws -> (feed: Self?, revision: String?) {
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let revision {
             request.setValue(revision, forHTTPHeaderField: "If-None-Match")

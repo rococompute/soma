@@ -9,7 +9,9 @@ import SwiftUI
 import WatchKit
 
 private struct VoiceEndpoint {
-    let url: URL
+    /// The endpoint, then any fallbacks (`SomaVoiceFallbackURLs`) that serve
+    /// the same certificate and key, e.g. over a VPN away from home.
+    let urls: [URL]
     let pin: String
     let key: String
 
@@ -19,7 +21,8 @@ private struct VoiceEndpoint {
               let url = URL(string: address),
               let pin = info.object(forInfoDictionaryKey: "SomaVoicePin") as? String,
               let key = info.object(forInfoDictionaryKey: "SomaVoiceKey") as? String else { return nil }
-        return VoiceEndpoint(url: url, pin: pin, key: key)
+        let fallbacks = (info.object(forInfoDictionaryKey: "SomaVoiceFallbackURLs") as? [String] ?? []).compactMap(URL.init(string:))
+        return VoiceEndpoint(urls: [url] + fallbacks, pin: pin, key: key)
     }()
 }
 
@@ -59,10 +62,41 @@ private final class VoiceClient: NSObject, URLSessionDelegate {
         return URLSession(configuration: configuration, delegate: self, delegateQueue: nil)
     }()
 
+    /// The address that answered last; the next turn checks it first.
+    private var preferred = 0
+
     init(endpoint: VoiceEndpoint) { self.endpoint = endpoint }
 
+    /// With fallbacks, the first address that answers a health check within a
+    /// few seconds. A turn can't be retried elsewhere once it was sent, so
+    /// reachability is settled before the recording goes out. Only failing to
+    /// connect moves on: an address that answers with the wrong certificate
+    /// is used, so the turn reports that instead of a timeout elsewhere.
+    private func reachable() async throws -> URL {
+        let urls = endpoint.urls
+        guard urls.count > 1 else { return urls[0] }
+        for index in (0..<urls.count).map({ (preferred + $0) % urls.count }) {
+            var request = URLRequest(url: urls[index].appendingPathComponent("health"),
+                                     cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 4)
+            request.setValue("Bearer " + endpoint.key, forHTTPHeaderField: "Authorization")
+            do {
+                _ = try await session.data(for: request)
+            } catch let error as URLError where Self.unreachable(error) {
+                continue
+            } catch {}
+            preferred = index
+            return urls[index]
+        }
+        throw URLError(.cannotConnectToHost)
+    }
+
+    static func unreachable(_ error: URLError) -> Bool {
+        [.timedOut, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed, .networkConnectionLost,
+         .notConnectedToInternet].contains(error.code)
+    }
+
     func send(_ recording: URL) async throws -> Reply {
-        var request = URLRequest(url: endpoint.url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 330)
+        var request = URLRequest(url: try await reachable(), cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 330)
         request.httpMethod = "POST"
         request.setValue("audio/mp4", forHTTPHeaderField: "Content-Type")
         request.setValue("Bearer " + endpoint.key, forHTTPHeaderField: "Authorization")
@@ -197,7 +231,9 @@ private final class VoiceClient: NSObject, URLSessionDelegate {
         case .cancelled?: return "The voice endpoint's certificate doesn't match this build."
         case .timedOut?: return "No answer in time. Check the chat on the Mac."
         case .cannotConnectToHost?, .cannotFindHost?, .notConnectedToInternet?, .networkConnectionLost?:
-            return "Can't reach the voice endpoint. It answers only on the home network."
+            return (VoiceEndpoint.configured?.urls.count ?? 1) > 1
+                ? "Can't reach the voice endpoint at any of its addresses."
+                : "Can't reach the voice endpoint. It answers only on the home network."
         default: return error.localizedDescription
         }
     }

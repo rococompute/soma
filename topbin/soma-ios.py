@@ -3,6 +3,7 @@
 import argparse
 import base64
 import ctypes
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -71,12 +72,22 @@ def package_swift(source, destination, resources):
     destination.write_text(re.sub(declaration, font, source.read_text(), flags=re.MULTILINE))
 
 
+def local_host(host):
+    """Whether ATS's NSAllowsLocalNetworking covers HOST: a private, loopback or
+    link-local address, a .local name or an unqualified name."""
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return host.endswith(".local") or "." not in host
+    return address.is_private and not address in ipaddress.ip_network("100.64.0.0/10") or address.is_loopback or address.is_link_local
+
+
 def voice_settings(args, voice):
     """The push-to-talk endpoint of a Mobile.GraphVoice, or None."""
     given = [args.voice_url, args.voice_pin, args.voice_key_file]
     if not voice:
-        if any(value is not None for value in given):
-            raise ValueError("--voice-url, --voice-pin and --voice-key-file apply only to a Mobile.GraphVoice")
+        if any(value is not None for value in given) or args.voice_fallback_url:
+            raise ValueError("--voice-url, --voice-fallback-url, --voice-pin and --voice-key-file apply only to a Mobile.GraphVoice")
         return None
     if any(value is None for value in given):
         raise ValueError("a Mobile.GraphVoice needs --voice-url, --voice-pin and --voice-key-file "
@@ -89,10 +100,18 @@ def voice_settings(args, voice):
     key = args.voice_key_file.read_text().strip()
     if not re.fullmatch(r"[\x21-\x7e]{16,512}", key):
         raise ValueError(f"{args.voice_key_file}: expected one bearer key of 16 to 512 printable characters")
-    return dict(SomaVoiceURL=args.voice_url, SomaVoicePin=args.voice_pin, SomaVoiceKey=key)
+    fallbacks = args.voice_fallback_url or []
+    for fallback in fallbacks:
+        url = urlsplit(fallback)
+        if url.scheme != "https" or not url.hostname or url.username or url.password or url.query or url.fragment:
+            raise ValueError("--voice-fallback-url must be an https:// URL without credentials, query or fragment")
+    result = dict(SomaVoiceURL=args.voice_url, SomaVoicePin=args.voice_pin, SomaVoiceKey=key)
+    if fallbacks:
+        result["SomaVoiceFallbackURLs"] = fallbacks
+    return result
 
 
-def watch_project(project, swift, identifier, privacy, simulator, feed_url=None, icon=None, voice=None):
+def watch_project(project, swift, identifier, privacy, simulator, feed_url=None, icon=None, voice=None, feed_fallbacks=()):
     project.mkdir()
     app = project / "App"
     app.mkdir()
@@ -144,8 +163,10 @@ def watch_project(project, swift, identifier, privacy, simulator, feed_url=None,
         if feed_url:
             for properties in (props, extension["info"]["properties"]):
                 properties.update(privacy, SomaGraphURL=feed_url)
+                if feed_fallbacks:
+                    properties["SomaGraphFallbackURLs"] = list(feed_fallbacks)
                 properties.setdefault("NSLocalNetworkUsageDescription", "Read the configured graph feed.")
-                if urlsplit(feed_url).scheme == "http":
+                if any(urlsplit(u).scheme == "http" for u in (feed_url, *feed_fallbacks)):
                     properties.setdefault("NSAppTransportSecurity", {})["NSAllowsLocalNetworking"] = True
         host["sources"].append("Face")
         host["dependencies"] = [dict(target="SomaWidget", embed=True)]
@@ -160,11 +181,24 @@ def watch_project(project, swift, identifier, privacy, simulator, feed_url=None,
         # Only the app records and talks; the complication never sees the key.
         shutil.copyfile(Path(__file__).with_name("soma-watch-voice.swift"), app / "Voice.swift")
         props.update(voice)
-        props.setdefault("NSMicrophoneUsageDescription", "Record what you say while you hold the graph.")
+        props.setdefault("NSMicrophoneUsageDescription", "Record what you say after you tap the graph.")
         # The endpoint is a home-network address; the app pins its certificate itself.
         props.setdefault("NSAppTransportSecurity", {})["NSAllowsLocalNetworking"] = True
         conditions = host["settings"]["base"].get("SWIFT_ACTIVE_COMPILATION_CONDITIONS", "$(inherited)")
         host["settings"]["base"]["SWIFT_ACTIVE_COMPILATION_CONDITIONS"] = conditions + " SOMA_WATCH_VOICE"
+    # A fallback through a VPN (Tailscale's 100.64/10) isn't local to ATS, which
+    # then refuses an HTTP feed there and the voice endpoint's self-signed
+    # certificate. The voice endpoint stays pinned by the app itself, so lift
+    # ATS for such builds. NSAllowsArbitraryLoads is ignored next to
+    # NSAllowsLocalNetworking, so it replaces it.
+    plain = [u for u in (feed_url, *feed_fallbacks) if u and urlsplit(u).scheme == "http"]
+    pinned = [voice["SomaVoiceURL"], *voice.get("SomaVoiceFallbackURLs", [])] if voice else []
+    if any(not local_host(urlsplit(u).hostname) for u in plain + pinned):
+        for properties in (t["info"]["properties"] for t in targets.values() if "info" in t):
+            ats = properties.get("NSAppTransportSecurity")
+            if ats is not None:
+                ats.pop("NSAllowsLocalNetworking", None)
+                ats["NSAllowsArbitraryLoads"] = True
     spec = dict(name="SomaWatch", targets=targets,
                 schemes={"SomaWatch": {"build": {"targets": {"SomaWatch": "all"}}}})
     (project / "project.json").write_text(json.dumps(spec, indent=2))
@@ -179,7 +213,11 @@ def main():
     parser.add_argument("--bundle-id", help="reverse-DNS application identifier")
     if watch:
         parser.add_argument("--feed-url", help="HTTP(S) endpoint for a Mobile.GraphApp")
+        parser.add_argument("--feed-fallback-url", action="append",
+                            help="another address of the same feed, tried when the first can't be reached (repeatable)")
         parser.add_argument("--voice-url", help="HTTPS push-to-talk endpoint for a Mobile.GraphVoice")
+        parser.add_argument("--voice-fallback-url", action="append",
+                            help="another address of the same voice endpoint (same certificate and key), tried when the first can't be reached (repeatable)")
         parser.add_argument("--voice-pin", help="sha256/ SPKI pin of the voice endpoint's certificate")
         parser.add_argument("--voice-key-file", type=Path, help="file holding the voice endpoint's bearer key")
     destinations = parser.add_mutually_exclusive_group()
@@ -221,12 +259,19 @@ def main():
                 parser.error("supply an HTTP(S) --feed-url for this graph app")
         elif feed_url is not None:
             parser.error("--feed-url applies only to a Mobile.GraphApp")
+        feed_fallbacks = getattr(args, "feed_fallback_url", None) or []
+        if feed_fallbacks and not graph:
+            parser.error("--feed-fallback-url applies only to a Mobile.GraphApp")
+        for fallback in feed_fallbacks:
+            url = urlsplit(fallback)
+            if url.scheme not in ("https", "http") or not url.hostname or url.username or url.password or url.fragment:
+                parser.error("--feed-fallback-url must be an HTTP(S) URL")
         privacy = privacy_settings(source, generated)
         if watch:
             voice = voice_settings(args, "// soma-requires: watch-voice" in generated.splitlines())
             project = work / "project"
             watch_project(project, swift, identifier, privacy, not args.device_project, feed_url,
-                          source.with_suffix(".watch-icon.png"), voice)
+                          source.with_suffix(".watch-icon.png"), voice, feed_fallbacks)
             if args.device_project:
                 project.rename(output)
                 print(output / "SomaWatch.xcodeproj")

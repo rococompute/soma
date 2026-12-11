@@ -1,7 +1,7 @@
 """Stand-in graph feed and push-to-talk endpoint for check.sh.
 
 Serves the feed over HTTP and the voice endpoint over HTTPS with a P-256
-certificate for 127.0.0.1. The file `mode` picks the voice behaviour per
+certificate, on 127.0.0.1 or the address given after the work directory. The file `mode` picks the voice behaviour per
 connection: reply, refuse, or wrong-cert (a different key the build doesn't pin).
 """
 import base64
@@ -15,13 +15,14 @@ import threading
 from pathlib import Path
 
 work = Path(sys.argv[1])
+HOST = sys.argv[2] if len(sys.argv) > 2 else "127.0.0.1"
 KEY = "f" * 64
 
 
 def certificate(name):
     subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
                     "-nodes", "-keyout", work / f"{name}.key", "-out", work / f"{name}.pem", "-days", "2",
-                    "-subj", "/CN=voice test", "-addext", "subjectAltName=IP:127.0.0.1"],
+                    "-subj", "/CN=voice test", "-addext", f"subjectAltName=IP:{HOST}"],
                    check=True, capture_output=True)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(work / f"{name}.pem", work / f"{name}.key")
@@ -79,8 +80,8 @@ class Voice(http.server.ThreadingHTTPServer):
         pass  # The app refusing the wrong certificate ends handshakes early.
 
 
-feed = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-voice = Voice(("127.0.0.1", 0), Handler)
+feed = http.server.ThreadingHTTPServer((HOST, 0), Handler)
+voice = Voice((HOST, 0), Handler)
 for server in (feed, voice):
     threading.Thread(target=server.serve_forever, daemon=True).start()
 print(json.dumps({"feed": feed.server_port, "voice": voice.server_port}), flush=True)
