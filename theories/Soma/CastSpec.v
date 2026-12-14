@@ -1,5 +1,5 @@
 (** Kernel conversion laws for the actual gradual primitives, on the
-    closed type shapes used in Pantheon's dynamic fields. These are not
+    closed type shapes used in Market's dynamic fields. These are not
     a general extraction/simulation theorem. They use the trusted gradual
     kernel primitives; no new axiom or admitted evidence is introduced. *)
 From Stdlib Require Import List Strings.String.

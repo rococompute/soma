@@ -287,9 +287,9 @@ build mirage_raw_clock &&
     run mirage_raw_clock raw-clock 0 "^random bytes, nanoseconds and the wall clock as expected$" plain &&
     grep -q "^raw: ok$" "${WORK}/raw-clock.log"
 # Soma.Crypto in an image: SHA-256, and a 2048-bit RSA signature that
-# Pantheon's shell.ml made of a transaction, verified; a changed one refused
+# Market's shell.ml made of a transaction, verified; a changed one refused
 build mirage_crypto &&
-    run mirage_crypto crypto 0 "^verified a Pantheon transaction's signature$" plain &&
+    run mirage_crypto crypto 0 "^verified a Market transaction's signature$" plain &&
     run mirage_crypto crypto-refused 0 "^refused a changed transaction$" plain
 
 # runs until it is stopped, printing the time every second

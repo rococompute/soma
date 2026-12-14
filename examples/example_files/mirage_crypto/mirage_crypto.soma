@@ -1,6 +1,6 @@
-(** A unikernel that checks a signature a Pantheon node made: the bytes
+(** A unikernel that checks a signature a Market node made: the bytes
     of a transaction (["tx"], the chain, the agent, the nonce and its
-    fields as JSON, NUL-separated, as Pantheon's shell.ml signs them) and
+    fields as JSON, NUL-separated, as Market's shell.ml signs them) and
     their RSA signature by a 2048-bit Cryptokit key (PKCS #1 v1.5 of the
     SHA-256 digest; Cryptokit's public exponent is random, so this is a
     full 2048-bit exponentiation), with Soma.Crypto: no library, the same
@@ -54,7 +54,7 @@ signature : list PrimInt63.int := unhex (Stdlib.Strings.String.concat "" [
 main : io unit :=
   print (Crypto.sha256 "abc") ;;
   print (if rsa_verify 256 modulus exponent signed signature
-         then "verified a Pantheon transaction's signature"
+         then "verified a Market transaction's signature"
          else "the signature did not verify") ;;
   print (if rsa_verify 256 modulus exponent (append signed " ") signature
          then "a changed transaction verified"

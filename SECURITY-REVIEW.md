@@ -1,13 +1,13 @@
 # Security review: Soma's findings
 
-From an independent review of Soma and Pantheon before open sourcing (Nov 8
+From an independent review of Soma and Market before open sourcing (Nov 8
 2026), scoped to what Soma changed since forking Rocq at d77b754ffa. The full
-report, Pantheon's findings included, is Pantheon's docs/SECURITY-REVIEW-2.md.
+report, Market's findings included, is Market's docs/SECURITY-REVIEW-2.md.
 Paths here are relative to this repository. .plan lists what's next.
 
 ## S-1. Soma: the build cache and shared cache are trusted without rechecking
 
-**Severity: High (Soma); Medium for Pantheon.** `somaImport.ensure`
+**Severity: High (Soma); Medium for Market.** `somaImport.ensure`
 (`somaImport.ml:445-456`) considers a cached `.vo` fresh when the `.stamp`
 (`:288-306`) says its source hash and import digests match. The `.stamp`,
 `load-paths` (`:350-378`) and the `.vo` are all in the project's
@@ -20,7 +20,7 @@ Paths here are relative to this repository. .plan lists what's next.
 **Scenario.** A project (or a checkout with a committed `.soma-cache`)
 supplies a `.vo` and a matching `.stamp`; `soma build` loads the `.vo`
 without the kernel rechecking it, so a false theorem or different definitions
-pass. For Pantheon, a bid can add `.stamp`/`load-paths` text (they are text)
+pass. For Market, a bid can add `.stamp`/`load-paths` text (they are text)
 and rely on a tracked `.vo`; a person or a binary worker can commit the
 `.vo` (a normal text bid skips binary files in `edits_of_checkout`). The
 shared cache can be poisoned by any local build with the same source key,
@@ -35,7 +35,7 @@ with a provenance digest) when it comes from the project.
 
 ## S-2. Soma: `Rocq Library` uses an unvalidated package/version as a path component
 
-**Severity: High (Soma); Medium for Pantheon.** `plugins/soma_rocq/soma_rocq.ml:275-323`
+**Severity: High (Soma); Medium for Market.** `plugins/soma_rocq/soma_rocq.ml:275-323`
 computes the cache directory as
 
 ```ocaml
@@ -54,7 +54,7 @@ in an untrusted `.soma`; `ensure` then does `remove_tree dir`, `mkdir_p dir`,
 delete at the traversed path as the builder. A target directory has to end
 in `.<version>-<key>` to be removed, but the attacker controls `package` and
 `version` and can create such a directory (for example under `/tmp`), and
-`mkdir_p`/`copy_tree` write outside the cache. On `host.sh` or `pantheon up`
+`mkdir_p`/`copy_tree` write outside the cache. On `host.sh` or `market up`
 the builder is the node's user. A `package` beginning with `-` is also
 passed to opam as an option.
 
@@ -81,7 +81,7 @@ anything else; canonicalize the cache path under the project.
 
 ## S-5. Soma: building an untrusted project can run code and write outside the project
 
-**Severity: High for Soma standalone; Medium for Pantheon.** The build path
+**Severity: High for Soma standalone; Medium for Market.** The build path
 runs code from the project:
 
 - `toplevel/somaOcaml.ml:168-203` runs `opam install` (package build
@@ -100,7 +100,7 @@ runs code from the project:
   `lean-toolchain`.
 
 `GRADUAL.md:440-444` says "This is not a sandbox", but it understates the
-`[opam]`/dune/Mirage/Lean paths. In `pantheon up`/`host.sh` the model's own
+`[opam]`/dune/Mirage/Lean paths. In `market up`/`host.sh` the model's own
 `soma build` runs as the node's user; in CI the Docker/`ci-sandbox` limits
 it, but the model's local build is not sandboxed.
 
@@ -108,7 +108,7 @@ it, but the model's local build is not sandboxed.
 script does something, or a `.ml`/dune rule that runs a command; the build
 executes it as the builder and can read the builder's files (keys when it is
 the node's user) or write outside the checkout. A `.soma` can
-`Extraction "/home/pantheon/...` or `Redirect`; a `Rocq Library` can write.
+`Extraction "/home/market/...` or `Redirect`; a `Rocq Library` can write.
 
 **Fix.** Run untrusted builds as a user without keys and without network
 (or in a container), confine `Extraction`/`Redirect` output to the project,

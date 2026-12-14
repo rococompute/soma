@@ -2,7 +2,7 @@
 
     [signed] is the mathematical signed-word operation. These theorems
     are conditional refinement results: they do not claim that unbounded
-    naturals fit in a machine integer, nor prove Pantheon's range invariants.
+    naturals fit in a machine integer, nor prove Market's range invariants.
     The native backend conformance test exercises the actual extracted
     operations, including values near [max_int]. *)
 From Stdlib Require Import ZArith Lia.

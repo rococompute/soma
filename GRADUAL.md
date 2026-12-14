@@ -1680,7 +1680,7 @@ main : unit := Host.print_lines ("hello" :: Host.argv tt).
 - Most answer with `(carried out or the boolean read, (a number, data))`,
   the data strings; numbers given are decimal text. Descriptors (sockets,
   and the pipe a process writes its output on) are known by names the
-  host gives them. A program decides what each answer means: Pantheon's
+  host gives them. A program decides what each answer means: Market's
   node turns its operations into them, one primitive each.
 - `test-suite/misc/soma_host.sh` builds a program over them and checks
   its arguments, files, a process's output and a socket's bytes.
@@ -1876,7 +1876,7 @@ use only the listed existing Uint63 primitives/specifications; cast laws
 may use only `Gradual.cast`, `Gradual.unknown` and `Gradual.err`. Any other
 global assumption fails the audit. These contracts and conformance tests
 strengthen the execution boundary; they do not amount to a verified OCaml
-compiler, OS, cryptographic implementation, or end-to-end Pantheon proof.
+compiler, OS, cryptographic implementation, or end-to-end Market proof.
 
 Extraction erases types, which casts need. So OCaml extraction compiles
 each `cast A B t` to a call to a small runtime, `Gradual_rt`
@@ -2350,7 +2350,7 @@ one copy of its bytes, instead of taking the string apart a character
 at a time, which copies the rest at each one; `split_at_walk` and
 `take_frame_walk` are those functions a character at a time, and
 `split_at_walk_eq` and `take_frame_eq` say they're the same, so the
-theorems above hold of what runs. Pantheon's node service frames its
+theorems above hold of what runs. Market's node service frames its
 requests and answers with them (its `node_net.soma`), as its unikernel
 does through Sandbox's `send_frame` and `receive_frame`.
 

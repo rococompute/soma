@@ -86,11 +86,11 @@ let () =
     checkout=root/'checkout';checkout.mkdir()
     dest=checkout/'state';dest.write_text('old');dest.chmod(0o600)
     # Predictable old save temp cannot clobber a separate file.
-    (checkout/'state.pantheon-tmp').symlink_to(victim)
+    (checkout/'state.market-tmp').symlink_to(victim)
     run('file',dest,'new',env=dict(os.environ,SOMA_AUDIT_CREATE_MODE='600'))
     assert dest.read_text()=='new' and victim.read_text()=='outside'
     assert dest.stat().st_mode&0o777==0o600
-    run('file',checkout/'state.pantheon-tmp','bad',ok=False)
+    run('file',checkout/'state.market-tmp','bad',ok=False)
     assert victim.read_text()=='outside'
     run('path',checkout,'a/b/file','nested')
     assert (checkout/'a/b/file').read_text()=='nested'
