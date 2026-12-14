@@ -156,9 +156,9 @@ With the counter fixture built, `scripts/test-browser-preview` exercises
 two Kykeon shell guests, their two Chromium guests, and one counter HVT.
 Each guest passes the WebSocket URI printed by `browser` to a test client that
 clicks the counter through CDP. The guests exchange endpoints through their
-Pantheon fixture inboxes and check that each browser refuses its peer.
+Market fixture inboxes and check that each browser refuses its peer.
 This test requires the CDP-enabled browser HVT, its rootfs, Zig, Cargo and the Rust `aarch64-unknown-linux-musl` target.
-It runs locally without creating a Pantheon market or using model credentials.
+It runs locally without creating a market or using model credentials.
 
 From the workspace containing the sibling checkouts, a local test using
 a separately linked CDP browser image can be repeated with:

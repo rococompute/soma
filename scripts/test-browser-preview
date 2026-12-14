@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory() as directory:
     endpoint = Path(directory) / "endpoint"
     # Exercise the production inbox handler without provisioning a market.
     gateway = env.get("KYKEON_GATEWAY", "192.168.105.1")
-    handler = runpy.run_path(str(root.parent / "pantheon/scripts/inbox-http.py"))["Handler"]
+    handler = runpy.run_path(str(root.parent / "market/scripts/inbox-http.py"))["Handler"]
     handler.config = {"agents": {}}
     overlay = endpoint.parent / "tools"
     (overlay / "usr/bin").mkdir(parents=True)
@@ -86,15 +86,15 @@ with tempfile.TemporaryDirectory() as directory:
                     raise RuntimeError("preview unavailable\n" + log.read()[-1500:])
                 time.sleep(0.1)
             def exercise(index):
-                command = ("pantheon-inbox status && browser > /tmp/cdp && cat /tmp/cdp && "
+                command = ("market-inbox status && browser > /tmp/cdp && cat /tmp/cdp && "
                            'counter-cdp "$(cat /tmp/cdp)" && '
                            "printf '{\"uri\":\"%s\"}' \"$(cat /tmp/cdp)\" > /tmp/reply && "
-                           "pantheon-inbox reply 1-ab /tmp/reply && pantheon-inbox status > /tmp/peer && "
+                           "market-inbox reply 1-ab /tmp/reply && market-inbox status > /tmp/peer && "
                            "check-peer < /tmp/peer")
                 run = subprocess.run([kykeon / "scripts/agent.sh", "sh", "--browser-preview",
                                       endpoint.read_text().strip(), "--browser-log-dir", endpoint.parent / str(index) / "browsers",
-                                      "--rootfs-dir", overlay, "--pantheon-inbox",
-                                      f"{gateway}:{inbox.server_port}", "--pantheon-token-file",
+                                      "--rootfs-dir", overlay, "--market-inbox",
+                                      f"{gateway}:{inbox.server_port}", "--market-token-file",
                                       endpoint.parent / str(index) / "token", "--console", "raw", "--timeout", "100",
                                       "--stdin-null", "--", "-c", command], env=env, capture_output=True,
                                      text=True, errors="replace", timeout=150)
