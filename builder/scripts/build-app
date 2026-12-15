@@ -10,7 +10,7 @@ the build output are written to the output directory (default PROJECT/_soma).
   scripts/build-app PROJECT [-o OUT] [--timeout S] [--command 'soma build main.soma']
   scripts/build-app PROJECT --agent AGENT --task TEXT [--boot]
 
-With --agent, a Kykeon coding agent (codex, claude, grok, mini-soma-agent,
+With --agent, a Kykeon coding agent (codex, claude, grok, gremlin,
 pi, opencode, prime or muse) works on the project in the guest instead: it
 gets TEXT, with a pointer to /opt/soma-builder/AGENTS.md, and is told to
 finish with a successful `soma build main.soma`. Its model calls go through
@@ -52,7 +52,7 @@ headless = {
     "codex": lambda task: ["exec", "--skip-git-repo-check", task],
     "claude": lambda task: ["--print", "--dangerously-skip-permissions", task],
     "grok": lambda task: ["-p", task],
-    "mini-soma-agent": lambda task: [task],
+    "gremlin": lambda task: [task],
     "muse": lambda task: ["exec", task],
     "pi": lambda task: ["--mode", "json", "--no-session", task],
     "opencode": lambda task: ["run", task],
@@ -195,6 +195,8 @@ def main():
     parser.add_argument("--boot", action="store_true", help="boot the returned image and print its console")
     parser.add_argument("--boot-timeout", type=int, default=30)
     options = parser.parse_args()
+    if options.agent == "mini-soma-agent":
+        options.agent = "gremlin"
     if options.agent != "sh" and options.agent not in headless:
         sys.exit(f"build-app: unknown agent {options.agent} (sh, {', '.join(headless)})")
     if options.agent != "sh" and not options.task:
