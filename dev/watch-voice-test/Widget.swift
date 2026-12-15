@@ -45,6 +45,17 @@ final class Widget: XCTestCase {
         waitLabel("Stop and send")
     }
 
+    func testTwoWay() {
+        for expected in ["Fourth planet", "Agent failed: target stopped", "Transcription failed: no speech"] {
+            listen()
+            sleep(1)
+            mic.tap()
+            XCTAssertTrue(app.staticTexts[expected].waitForExistence(timeout: 20), expected)
+            if expected == "Fourth planet" { XCTAssertTrue(app.staticTexts["Mars"].exists) }
+            if expected.hasPrefix("Agent") { XCTAssertTrue(app.staticTexts["Venus"].exists) }
+        }
+    }
+
     func testTranscript() {
         openTalk()
         listen()

@@ -73,6 +73,7 @@ Commands:
                               lists them without building. soma test --help has details.
   extract                     Check a program and write it as an OCaml project, with the
                               OCaml modules and libraries it uses, that dune builds.
+  build-app PROJECT           Build a unikernel inside an offline Kykeon guest.
   project                    Plan/build/audit dependencies or assemble whole checked units.
                               soma project --help describes the options.
   mirage-config DIRECTORY     Print config.ml from a project's [mirage] and [image] tables.
@@ -1823,6 +1824,11 @@ let () =
        Printf.eprintf "soma test: %s %s: %s\n%!" call path (Unix.error_message e); exit 2)
   | ("build" | "compile" | "run" as command) :: rest when List.exists is_help (before_image_args rest) ->
     options_help command
+  | "build-app" :: args ->
+    let opts, _ = parse_opts [] in
+    init opts [];
+    let helper = get_worker_path { package = "soma-runtime"; basename = "soma-build-app" } in
+    Unix.execvp "python3" (Array.of_list ("python3" :: helper :: args))
   | ("ios" | "watch" as platform) :: args ->
     let opts, _ = parse_opts [] in
     init opts [];

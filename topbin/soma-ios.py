@@ -84,15 +84,15 @@ def local_host(host):
 
 def voice_settings(args, voice):
     """The push-to-talk endpoint of a Mobile.GraphVoice or of a LiveApp that
-    uses Mobile.VoiceInput, or None."""
+    uses Mobile.VoiceInput or Mobile.VoiceTurn, or None."""
     given = [args.voice_url, args.voice_pin, args.voice_key_file]
     if not voice:
         if any(value is not None for value in given) or args.voice_fallback_url:
             raise ValueError("--voice-url, --voice-fallback-url, --voice-pin and --voice-key-file apply only to a Mobile.GraphVoice "
-                             "or a LiveApp that uses Mobile.VoiceInput")
+                             "or a LiveApp that uses Mobile.VoiceInput or Mobile.VoiceTurn")
         return None
     if any(value is None for value in given):
-        raise ValueError("a Mobile.GraphVoice or Mobile.VoiceInput needs --voice-url, --voice-pin and --voice-key-file "
+        raise ValueError("a Mobile.GraphVoice, Mobile.VoiceTurn or Mobile.VoiceInput needs --voice-url, --voice-pin and --voice-key-file "
                          "(agora prints the URL and pin with: node agora/watch/voice.cjs --info)")
     url = urlsplit(args.voice_url)
     if url.scheme != "https" or not url.hostname or url.username or url.password or url.query or url.fragment:
@@ -113,7 +113,7 @@ def voice_settings(args, voice):
     return result
 
 
-def watch_project(project, swift, identifier, privacy, simulator, feed_url=None, icon=None, voice=None, feed_fallbacks=()):
+def watch_project(project, swift, identifier, privacy, simulator, feed_url=None, icon=None, voice=None, feed_fallbacks=(), face_glyph=None):
     project.mkdir()
     app = project / "App"
     app.mkdir()
@@ -162,8 +162,25 @@ def watch_project(project, swift, identifier, privacy, simulator, feed_url=None,
                                 NSExtension={"NSExtensionPointIdentifier": "com.apple.widgetkit-extension"}))
         if "SomaNavigationScheme" in props:
             extension["info"]["properties"]["SomaNavigationScheme"] = props["SomaNavigationScheme"]
+        icon_face = feed_url and face_glyph and face_glyph.is_file()
+        if icon_face:
+            assets = project / "FaceAssets.xcassets"
+            assets.mkdir()
+            info = dict(version=1, author="soma")
+            (assets / "Contents.json").write_text(json.dumps(dict(info=info)))
+            logo = icon if icon and icon.is_file() else face_glyph
+            # WidgetKit checks the source pixels before SwiftUI scales the view.
+            for name, source, pixels in [("FaceGlyph", face_glyph, 80), ("FaceInline", face_glyph, 20),
+                                         ("FaceLogo", logo, 80)]:
+                imageset = assets / (name + ".imageset")
+                imageset.mkdir()
+                subprocess.run(["sips", "-Z", str(pixels), str(source), "--out", str(imageset / "Image.png")],
+                               check=True, stdout=subprocess.DEVNULL)
+                (imageset / "Contents.json").write_text(json.dumps(dict(info=info, images=[
+                    dict(filename="Image.png", idiom="universal", scale="2x")])))
+            extension["sources"].append(assets.name)
         if feed_url:
-            for properties in (props, extension["info"]["properties"]):
+            for properties in ([props] if icon_face else [props, extension["info"]["properties"]]):
                 properties.update(privacy, SomaGraphURL=feed_url)
                 if feed_fallbacks:
                     properties["SomaGraphFallbackURLs"] = list(feed_fallbacks)
@@ -177,8 +194,25 @@ def watch_project(project, swift, identifier, privacy, simulator, feed_url=None,
                 targets[name]["info"]["properties"]["SomaAppGroup"] = group
                 targets[name]["entitlements"] = dict(path=f"{name}.entitlements", properties={
                     "com.apple.security.application-groups": [group]})
-            targets[name]["settings"]["base"]["SWIFT_ACTIVE_COMPILATION_CONDITIONS"] = "$(inherited) " + flag
+            targets[name]["settings"]["base"]["SWIFT_ACTIVE_COMPILATION_CONDITIONS"] = "$(inherited) " + flag + (" SOMA_GRAPH_ICON_FACE" if icon_face else "")
         extension["settings"]["base"]["SKIP_INSTALL"] = "YES"
+    icons = ["tag", "tag-fill"] if feed_url else []
+    if voice:
+        icons.extend(["microphone-stage", "stop-fill", "speaker-high", "warning"])
+    if icons:
+        host["settings"]["base"].setdefault("ASSETCATALOG_COMPILER_APPICON_NAME", "")
+        assets = app / "Assets.xcassets"
+        assets.mkdir(exist_ok=True)
+        info = dict(version=1, author="soma")
+        (assets / "Contents.json").write_text(json.dumps(dict(info=info)))
+        for name in icons:
+            imageset = assets / (name + ".imageset")
+            imageset.mkdir()
+            filename = name + ".svg"
+            shutil.copyfile(Path(__file__).with_name(filename), imageset / filename)
+            (imageset / "Contents.json").write_text(json.dumps(dict(info=info,
+                images=[dict(filename=filename, idiom="universal")],
+                properties={"preserves-vector-representation": True, "template-rendering-intent": "template"})))
     if voice:
         # Only the app records and talks; the complication never sees the key.
         shutil.copyfile(Path(__file__).with_name("soma-watch-voice.swift"), app / "Voice.swift")
@@ -218,7 +252,7 @@ def main():
         parser.add_argument("--feed-url", help="HTTP(S) endpoint for a Mobile.GraphApp")
         parser.add_argument("--feed-fallback-url", action="append",
                             help="another address of the same feed, tried when the first can't be reached (repeatable)")
-        parser.add_argument("--voice-url", help="HTTPS push-to-talk endpoint for a Mobile.GraphVoice or Mobile.VoiceInput")
+        parser.add_argument("--voice-url", help="HTTPS push-to-talk endpoint for a Mobile.GraphVoice or Mobile.VoiceInput or Mobile.VoiceTurn")
         parser.add_argument("--voice-fallback-url", action="append",
                             help="another address of the same voice endpoint (same certificate and key), tried when the first can't be reached (repeatable)")
         parser.add_argument("--voice-pin", help="sha256/ SPKI pin of the voice endpoint's certificate")
@@ -253,7 +287,7 @@ def main():
         if watch and "// soma-requires: camera" in generated.splitlines():
             raise ValueError("watchOS does not support the Photo control")
         if not watch and "// soma-requires: watch-voice" in generated.splitlines():
-            raise ValueError("Mobile.VoiceInput requires soma watch")
+            raise ValueError("Mobile.VoiceTurn or Mobile.VoiceInput requires soma watch")
         graph = "// soma-requires: watch-graph" in generated.splitlines()
         feed_url = getattr(args, "feed_url", None)
         if graph:
@@ -276,7 +310,7 @@ def main():
             voice = voice_settings(args, "// soma-requires: watch-voice" in generated.splitlines())
             project = work / "project"
             watch_project(project, swift, identifier, privacy, not args.device_project, feed_url,
-                          source.with_suffix(".watch-icon.png"), voice, feed_fallbacks)
+                          source.with_suffix(".watch-icon.png"), voice, feed_fallbacks, source.with_suffix(".watch-face.png"))
             if args.device_project:
                 project.rename(output)
                 print(output / "SomaWatch.xcodeproj")

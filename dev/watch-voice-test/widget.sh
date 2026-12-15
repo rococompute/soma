@@ -24,7 +24,9 @@ python3 -u "$here/server.py" "$work" >ports 2>server.log &
 server=$!
 while [ ! -s ports ]; do kill -0 "$server"; sleep 0.1; done
 port() { python3 -c 'import json,sys; print(json.load(open("ports"))[sys.argv[1]])' "$1"; }
-cp "$here/widget.soma" .
+variant=${2:-widget}
+case $variant in widget|turn) ;; *) exit 2 ;; esac
+cp "$here/$variant.soma" widget.soma
 "${SOMA:-$root/_build/install/default/bin/soma}" watch widget.soma --bundle-id "$id" \
     --voice-url "https://127.0.0.1:$(port voice)/voice" \
     --voice-pin "$(cat pin)" --voice-key-file key --device-project project
@@ -66,6 +68,12 @@ action() {
     }
     test "$(requests)" = "$3" || { echo "after $1: $(requests) recordings, expected $3" >&2; exit 1; }
 }
+if [ "$variant" = turn ]; then
+    action TwoWay stages 3
+    python3 -c 'import json,sys; assert all(json.loads(l)["path"] == "/voice?speak=0" for l in open(sys.argv[1]))' "$work/requests.log"
+    echo 'Two-sided watch turn and failure callbacks passed'
+    exit
+fi
 action Transcript transcript 1
 action RapidTaps slow 2
 action Limit slow 5

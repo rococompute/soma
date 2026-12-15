@@ -219,6 +219,12 @@ let generate ~source ~web ~assets env model root =
     | 38,[_;transcript;denied;failure] ->
       voice:=true;
       "SomaVoiceButton(transcript:"^change transcript^", denied:"^event denied^", failure:"^change failure^", report:{store.report("^id^",$0)})"
+    | 39,_ when web -> error "VoiceTurn requires a watch LiveApp"
+    | 39,[_;with_audio;heard;reply;audio;denied;failure;agent_failure] ->
+      voice:=true;
+      "SomaVoiceButton(transcript:"^change heard^", denied:"^event denied^", failure:"^change failure^
+      ", reply:"^change reply^", audio:"^change audio^", agentFailure:"^change agent_failure^
+      ", withAudio:"^emit with_audio^", report:{store.report("^id^",$0)})"
     | 37,[_;f;request] when not web ->
       if not (List.mem (tag request) [4;8;9]) then error "AfterSuccess expects Get, Post or Upload";
       widget ~on_success:f depth scope operation request

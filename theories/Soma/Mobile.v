@@ -196,12 +196,17 @@ Inductive widget (M : Type) :=
     receives the endpoint's transcript once per recording; [denied] and
     [failure] receive a refused microphone or a recording or endpoint
     failure. [soma watch] takes the endpoint options of a [GraphVoice]. *)
-| VoiceInput (transcript : string -> M -> M) (denied : M -> M) (failure : string -> M -> M).
+| VoiceInput (transcript : string -> M -> M) (denied : M -> M) (failure : string -> M -> M)
+(** [VoiceTurn] delivers heard text, reply text and optional base64 AAC in order.
+    Requesting audio does not start playback. *)
+| VoiceTurn (with_audio : bool) (heard reply audio : string -> M -> M)
+    (denied : M -> M) (transcription_failure agent_failure : string -> M -> M).
 Arguments Destination {M P} _ _ _.
 Arguments RouteLink {M} _ _.
 Arguments RestoreNavigation {M} _ _.
 Arguments AfterSuccess {M} _ _.
 Arguments VoiceInput {M} _ _ _.
+Arguments VoiceTurn {M} _ _ _ _ _ _ _.
 Arguments Readout {M} _.
 Arguments Entry {M} _ _ _.
 Arguments Press {M} _ _.

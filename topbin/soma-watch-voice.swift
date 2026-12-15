@@ -52,8 +52,9 @@ private final class VoiceClient: NSObject, URLSessionDelegate {
         let reply: String?
         let audio: Audio?
     }
-    private struct Failure: Decodable { let error: String }
-    struct Refused: LocalizedError { let errorDescription: String? }
+    private struct Failure: Decodable { let error: String; let stage: String?; let heard: String? }
+    enum TranscriptionError: Error { case noSpeech }
+    struct Refused: LocalizedError { let errorDescription: String?; let stage: String?; let heard: String? }
 
     let endpoint: VoiceEndpoint
     // The endpoint waits for the agent, so allow it minutes rather than seconds.
@@ -107,13 +108,18 @@ private final class VoiceClient: NSObject, URLSessionDelegate {
         }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 330)
         request.httpMethod = "POST"
+        request.setValue(recording.deletingPathExtension().lastPathComponent, forHTTPHeaderField: "Idempotency-Key")
         request.setValue("audio/mp4", forHTTPHeaderField: "Content-Type")
         request.setValue("Bearer " + endpoint.key, forHTTPHeaderField: "Authorization")
         let (data, response) = try await session.upload(for: request, fromFile: recording)
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         guard http.statusCode == 200 else {
-            let message = (try? JSONDecoder().decode(Failure.self, from: data))?.error
-            throw Refused(errorDescription: message ?? "The voice endpoint answered \(http.statusCode).")
+            let failure = try? JSONDecoder().decode(Failure.self, from: data)
+            if http.statusCode == 422, failure?.stage == nil || failure?.stage == "transcription",
+               failure?.error == "no speech was recognized" {
+                throw TranscriptionError.noSpeech
+            }
+            throw Refused(errorDescription: failure?.error ?? "The voice endpoint answered \(http.statusCode).", stage: failure?.stage, heard: failure?.heard)
         }
         return try JSONDecoder().decode(Reply.self, from: data)
     }
@@ -152,6 +158,8 @@ struct SomaVoiceReply {
         /// Abandoned before the microphone opened, or two quick taps.
         case cancelled
         case denied
+        case noSpeech
+        case agentFailed(String?, String)
         case failed(String)
     }
 
@@ -236,9 +244,13 @@ struct SomaVoiceReply {
             do {
                 let answer = try await client.send(file, speak: speak)
                 let heard = answer.heard.trimmingCharacters(in: .whitespacesAndNewlines)
-                outcome = heard.isEmpty ? .failed("No speech was recognized.")
+                outcome = heard.isEmpty ? .noSpeech
                     : .reply(SomaVoiceReply(heard: heard, reply: answer.reply,
                                             audio: answer.audio.flatMap { Data(base64Encoded: $0.data) }))
+            } catch VoiceClient.TranscriptionError.noSpeech {
+                outcome = .noSpeech
+            } catch let error as VoiceClient.Refused where error.stage == "agent" || error.stage == "audio" {
+                outcome = .agentFailed(error.heard, error.localizedDescription)
             } catch {
                 outcome = .failed(Self.describe(error))
             }
@@ -261,7 +273,7 @@ struct SomaVoiceReply {
         self.report = { _ in }
         switch outcome {
         case .reply: WKInterfaceDevice.current().play(.success)
-        case .denied, .failed: WKInterfaceDevice.current().play(.failure)
+        case .noSpeech, .denied, .failed, .agentFailed: WKInterfaceDevice.current().play(.failure)
         case .cancelled: break
         }
         report(outcome)
@@ -299,7 +311,7 @@ struct SomaVoiceReply {
 /// The graph's voice: a capture, then Gizmo's reply shown and spoken.
 @MainActor final class SomaVoice: NSObject, ObservableObject, AVAudioPlayerDelegate {
     enum Phase: Equatable {
-        case idle, listening, thinking
+        case idle, listening, thinking, noSpeech
         case answer(String, playing: Bool)
         case failed(String)
     }
@@ -340,8 +352,9 @@ struct SomaVoiceReply {
     private func show(_ outcome: SomaVoiceCapture.Outcome) {
         switch outcome {
         case .cancelled: shown = nil
+        case .noSpeech: shown = .noSpeech
         case .denied: shown = .failed("Allow the microphone for this app in Settings.")
-        case .failed(let message): shown = .failed(message)
+        case .failed(let message), .agentFailed(_, let message): shown = .failed(message)
         case .reply(let reply):
             let text = (reply.reply ?? "").isEmpty ? "No reply." : reply.reply!
             if let data = reply.audio, let player = try? AVAudioPlayer(data: data) {
@@ -372,6 +385,19 @@ struct SomaVoiceReply {
     }
 }
 
+private struct VoiceIcon: View {
+    let name: String
+    @ScaledMetric(relativeTo: .footnote) private var size: CGFloat = 16
+
+    init(_ name: String) { self.name = name }
+
+    var body: some View {
+        Image(name).resizable().scaledToFit()
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
+    }
+}
+
 private struct VoiceStatus: View {
     @ObservedObject var voice: SomaVoice
 
@@ -380,13 +406,27 @@ private struct VoiceStatus: View {
         case .idle:
             EmptyView()
         case .listening:
-            badge("Listening · tap to send") { Image(systemName: "mic.fill").foregroundStyle(.red) }
+            badge("Listening · tap to send") { VoiceIcon("microphone-stage").foregroundStyle(.red) }
         case .thinking:
             badge("Thinking") { ProgressView().frame(width: 16, height: 16) }
         case .answer(let text, let playing):
-            card(text, icon: playing ? "speaker.wave.2.fill" : nil)
+            card(text, icon: playing ? "speaker-high" : nil)
+        case .noSpeech:
+            Button(action: voice.dismiss) {
+                HStack(spacing: 5) {
+                    VoiceIcon("microphone-stage")
+                    Text("Nothing heard.")
+                }
+                .font(.footnote)
+                .padding(8)
+                .background(.thinMaterial, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(Text("Dismiss"))
+            .accessibilityIdentifier("voice-reply")
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         case .failed(let message):
-            card(message, icon: "exclamationmark.triangle.fill")
+            card(message, icon: "warning")
         }
     }
 
@@ -408,7 +448,7 @@ private struct VoiceStatus: View {
     private func card(_ text: String, icon: String?) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 4) {
-                if let icon { Image(systemName: icon).font(.caption) }
+                if let icon { VoiceIcon(icon) }
                 Text(verbatim: text).font(.footnote).frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(8)
@@ -447,8 +487,25 @@ struct SomaVoiceButton: View {
     let transcript: (String) -> Void
     let denied: () -> Void
     let failure: (String) -> Void
-    var report: (String) -> Void = { _ in }
-    @StateObject private var capture = SomaVoiceCapture(speak: false)
+    let reply: ((String) -> Void)?
+    let audio: ((String) -> Void)?
+    let agentFailure: ((String) -> Void)?
+    let report: (String) -> Void
+    @StateObject private var capture: SomaVoiceCapture
+
+    init(transcript: @escaping (String) -> Void, denied: @escaping () -> Void,
+         failure: @escaping (String) -> Void, reply: ((String) -> Void)? = nil,
+         audio: ((String) -> Void)? = nil, agentFailure: ((String) -> Void)? = nil,
+         withAudio: Bool = false, report: @escaping (String) -> Void = { _ in }) {
+        self.transcript = transcript
+        self.denied = denied
+        self.failure = failure
+        self.reply = reply
+        self.audio = audio
+        self.agentFailure = agentFailure
+        self.report = report
+        _capture = StateObject(wrappedValue: SomaVoiceCapture(speak: withAudio))
+    }
     @Environment(\.scenePhase) private var scene
 
     var body: some View {
@@ -478,10 +535,10 @@ struct SomaVoiceButton: View {
     @ViewBuilder private var label: some View {
         switch capture.phase {
         case .idle, .starting:
-            Image(systemName: "mic.fill")
+            VoiceIcon("microphone-stage")
         case .listening:
             HStack(spacing: 6) {
-                Image(systemName: "stop.fill").foregroundStyle(.red)
+                VoiceIcon("stop-fill").foregroundStyle(.red)
                 Text("Listening")
             }
         case .sending:
@@ -493,9 +550,18 @@ struct SomaVoiceButton: View {
     }
 
     private func tap() {
-        capture.toggle { [report, transcript, denied, failure] outcome in
+        capture.toggle { [report, transcript, denied, failure, reply, audio, agentFailure] outcome in
             switch outcome {
-            case .reply(let reply): report("Completed"); transcript(reply.heard)
+            case .reply(let turn):
+                report("Completed")
+                transcript(turn.heard)
+                if let text = turn.reply { reply?(text) }
+                if let bytes = turn.audio { audio?(bytes.base64EncodedString()) }
+            case .agentFailed(let heard, let reason):
+                report("Failed")
+                if agentFailure != nil, let heard { transcript(heard) }
+                (agentFailure ?? failure)(reason)
+            case .noSpeech: report("Failed"); failure("Nothing heard.")
             case .denied: report("Failed"); denied()
             case .failed(let reason): report("Failed"); failure(reason)
             case .cancelled: report("Cancelled")

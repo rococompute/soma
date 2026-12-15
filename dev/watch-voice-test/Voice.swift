@@ -26,6 +26,7 @@ final class Voice: XCTestCase {
     }
 
     func testReply() { talk(expecting: "Two threads are running.") }
+    func testNoSpeech() { talk(expecting: "Nothing heard.") }
     func testRefused() { talk(expecting: "RPC mode") }
     func testWrongCertificate() { talk(expecting: "certificate doesn't match") }
 

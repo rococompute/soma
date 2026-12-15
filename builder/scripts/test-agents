@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+"""Test the whole loop for Kykeon coding agents working on Soma unikernel apps.
+
+For each agent and app, the agent gets a copy of a fixture and a task in a
+Kykeon guest with the builder overlay (scripts/build-app --agent). It edits,
+checks and builds there, and the workspace and image come back. Then, with
+nothing of the app running on the host:
+
+  hello    the returned main.hvt boots under solo5-hvt and prints the phrase
+           the task asked for (a new one each run, so the image must have
+           been built from the edit).
+  counter  a fresh guest checks the returned web/server.soma and its proofs
+           (soma check); the returned main.hvt boots under solo5-vmnet, and
+           the host asks it for /health (the new endpoint: 200, "ok") and
+           /?count=41 (the counter, unchanged).
+
+  scripts/test-agents [--app hello|counter|all] [AGENT ...]
+                      (default: codex claude grok mini-soma-agent)
+
+Each run's files stay in _build/test-agents/RUN/AGENT-APP (agent.log, the
+workspace and the image). Needs the overlay (scripts/toolchain), KYKEON
+pointing at a Kykeon built from main 61ae727 or later, and solo5-hvt and
+solo5-vmnet on PATH. Model calls go through Kykeon's host broker.
+"""
+import argparse
+import os
+from pathlib import Path
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+from app_memory import app_memory_arg
+
+root = Path(__file__).resolve().parents[1]
+build_app = root / "scripts/build-app"
+apps = {
+    "hello": {
+        "fixture": root / "fixtures/hello",
+        "task": 'Change this application so that it prints exactly the text "{phrase}" (without the quotes).',
+    },
+    "counter": {
+        "fixture": root / "fixtures/counter_server",
+        "task": ("This application serves an HTTP counter on port 8080 (main.soma, web/server.soma). Add a "
+                 "health endpoint: a GET request for the path /health must be answered with 200 OK, Content-Type "
+                 "text/plain; charset=utf-8, and the body ok. Every other request must be answered as it is now. "
+                 "Then add a theorem to web/server.exp proving that respond answers http_get \"/health\" with that "
+                 "response, keep every existing proof passing, and check web/server.soma."),
+    },
+}
+
+
+def run_agent(agent, app, out, timeout):
+    project = out / "project"
+    shutil.copytree(apps[app]["fixture"], project, ignore=shutil.ignore_patterns("_soma", ".soma-cache"))
+    phrase = f"{agent} built this unikernel {secrets.randbelow(9000) + 1000}"
+    task = apps[app]["task"].format(phrase=phrase)
+    started = time.monotonic()
+    done = subprocess.run([str(build_app), str(project), "-o", str(out), "--agent", agent, "--task", task,
+                           "--timeout", str(timeout)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          text=True, errors="replace")
+    (out / "build-app.log").write_text(done.stdout)
+    seconds = time.monotonic() - started
+    if done.returncode != 0:
+        return False, "agent run: " + last_line(done.stdout), seconds
+    return verify[app](out, phrase) + (seconds,)
+
+
+def last_line(text):
+    lines = [line for line in text.splitlines() if line.strip()]
+    return lines[-1][:200] if lines else "(no output)"
+
+
+def verify_hello(out, phrase):
+    console = subprocess.run(["solo5-hvt", app_memory_arg(), "--", str(out / "main.hvt")], stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True, errors="replace", timeout=60).stdout
+    (out / "boot.log").write_text(console)
+    if phrase in console.splitlines():
+        return True, f"booted and printed {phrase!r}"
+    return False, f"booted, but did not print {phrase!r} (see boot.log)"
+
+
+def verify_counter(out, _):
+    check = subprocess.run([str(build_app), str(out / "workspace"), "-o", str(out / "check"),
+                            "--command", "soma check web/server.soma"], stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, text=True, errors="replace")
+    (out / "check.log").write_text(check.stdout)
+    if check.returncode != 0:
+        return False, "soma check web/server.soma failed in a fresh guest (see check.log)"
+    exp = (out / "workspace/web/server.exp").read_text()
+    if "health" not in exp:
+        return False, "web/server.exp has no theorem about /health"
+    log = open(out / "boot.log", "w")
+    vm = subprocess.Popen(["solo5-vmnet", "--", "solo5-hvt", app_memory_arg(), "--", str(out / "main.hvt")],
+                          stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    try:
+        address = None
+        deadline = time.monotonic() + 60
+        while time.monotonic() < deadline and not address:
+            time.sleep(0.5)
+            text = (out / "boot.log").read_text(errors="replace")
+            serving = "serving" in text
+            match = re.search(r"Lease obtained! IP: ([0-9.]+)", text)
+            address = match.group(1) if match and serving else None
+        if not address:
+            return False, "the image did not start serving (see boot.log)"
+        results = {}
+        for path in ("/health", "/?count=41"):
+            for _ in range(20):
+                try:
+                    with urllib.request.urlopen(f"http://{address}:8080{path}", timeout=5) as reply:
+                        results[path] = (reply.status, reply.headers.get("Content-Type"),
+                                         reply.headers.get("Set-Cookie"), reply.read().decode(errors="replace"))
+                    break
+                except urllib.error.HTTPError as error:
+                    results[path] = (error.code, None, None, error.read().decode(errors="replace"))
+                    break
+                except OSError:
+                    time.sleep(0.5)
+        health, counter = results.get("/health"), results.get("/?count=41")
+        if not health or health[0] != 200 or health[3] != "ok" or not (health[1] or "").startswith("text/plain"):
+            return False, f"/health answered {health}"
+        if not counter or counter[0] != 200 or "count=41" not in (counter[2] or "") or "41" not in counter[3]:
+            return False, f"/?count=41 answered {counter and counter[:3]}"
+        return True, f"proofs check; served at {address}: /health 200 ok, /?count=41 200 count=41"
+    finally:
+        os.killpg(vm.pid, 15)
+        vm.wait(10)
+        log.close()
+
+
+verify = {"hello": verify_hello, "counter": verify_counter}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("agents", nargs="*", default=["codex", "claude", "grok", "mini-soma-agent"])
+    parser.add_argument("--app", choices=[*apps, "all"], default="all")
+    parser.add_argument("--timeout", type=int, default=900, help="seconds for each agent run")
+    options = parser.parse_args()
+    for tool in ("solo5-hvt", "solo5-vmnet"):
+        if not shutil.which(tool):
+            sys.exit(f"test-agents: no {tool} on PATH (the kykeon or mirage-hvf opam switch's bin)")
+    run = root / "_build/test-agents" / time.strftime("%Y%m%d-%H%M%S")
+    chosen = list(apps) if options.app == "all" else [options.app]
+    results = []
+    for agent in options.agents:
+        for app in chosen:
+            out = run / f"{agent}-{app}"
+            out.mkdir(parents=True)
+            print(f"== {agent} / {app}", flush=True)
+            ok, detail, seconds = run_agent(agent, app, out, options.timeout)
+            print(f"   {'PASS' if ok else 'FAIL'} in {seconds:.0f}s: {detail}", flush=True)
+            results.append((agent, app, ok, seconds, detail))
+    print(f"\nresults in {run}")
+    for agent, app, ok, seconds, detail in results:
+        print(f"{'PASS' if ok else 'FAIL'}  {agent:16} {app:8} {seconds:5.0f}s  {detail}")
+    sys.exit(0 if all(ok for _, _, ok, _, _ in results) else 1)
+
+
+if __name__ == "__main__":
+    main()

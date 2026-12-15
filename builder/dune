@@ -1,0 +1,6 @@
+(install
+ (section libexec)
+ (package soma-runtime)
+ (files
+  (scripts/build-app as soma-build-app)
+  (scripts/app_memory.py as app_memory.py)))

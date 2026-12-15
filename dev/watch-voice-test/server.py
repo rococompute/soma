@@ -68,6 +68,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                   "authorized": self.headers.get("Authorization") == "Bearer " + KEY,
                                   "bytes": len(body), "ftyp": body[4:8] == b"ftyp"}) + "\n")
         mode = (work / "mode").read_text()
+        if mode == "stages":
+            count = len((work / "requests.log").read_text().splitlines())
+            if count == 1:
+                return self.send(200, b'{"heard":"Mars","reply":"Fourth planet"}')
+            if count == 2:
+                return self.send(503, b'{"heard":"Venus","stage":"agent","error":"target stopped"}')
+            return self.send(422, b'{"stage":"transcription","error":"no speech"}')
+        if mode == "no-speech":
+            return self.send(422, b'{"stage":"transcription","error":"no speech was recognized"}')
         if mode == "refuse":
             return self.send(503, b'{"error": "Gizmo isn\'t running in RPC mode; start it with gizmo/scripts/start"}')
         if mode in ("transcript", "slow"):

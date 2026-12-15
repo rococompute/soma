@@ -186,6 +186,7 @@ private struct GraphDrawing: View {
 struct SomaGraphView: View {
     @State private var feed: GraphFeed?
     @State private var failure: String?
+    @ScaledMetric private var labelIconSize: CGFloat = 16
     @State private var labels = SomaGraphModel.initialLabels
     @Environment(\.scenePhase) private var phase
     private var hasLabelAction: Bool { SomaGraphModel.primaryAction(labels) != labels }
@@ -193,7 +194,8 @@ struct SomaGraphView: View {
 
     private var labelButton: some View {
         Button(action: toggle) {
-            Image(systemName: labels ? "tag.fill" : "tag")
+            Image(labels ? "tag-fill" : "tag").resizable().scaledToFit()
+                .frame(width: labelIconSize, height: labelIconSize)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(labels ? "Hide labels" : "Show labels")
@@ -226,6 +228,9 @@ struct SomaGraphView: View {
             }
         }
         .navigationTitle(SomaGraphModel.title)
+        #if SOMA_GRAPH_ICON_FACE
+        .onAppear { WidgetCenter.shared.reloadTimelines(ofKind: "SomaGraphMetric") }
+        #endif
         .task(id: phase == .background) {
             guard phase != .background else { return }
             var revision: String?
@@ -235,9 +240,11 @@ struct SomaGraphView: View {
                     try Task.checkCancellation()
                     revision = update.revision
                     if let next = update.feed {
+                        #if !SOMA_GRAPH_ICON_FACE
                         if failure != nil || next.metrics[SomaGraphModel.metric] != feed?.metrics[SomaGraphModel.metric] {
                             WidgetCenter.shared.reloadTimelines(ofKind: "SomaGraphMetric")
                         }
+                        #endif
                         feed = next
                     }
                     failure = nil
@@ -250,6 +257,49 @@ struct SomaGraphView: View {
                 do { try await Task.sleep(nanoseconds: failure == nil ? 10_000_000_000 : 2_000_000_000) } catch { return }
             }
         }
+    }
+}
+#else
+#if SOMA_GRAPH_ICON_FACE
+private struct LogoEntry: TimelineEntry {
+    let date = Date()
+}
+
+private struct LogoProvider: TimelineProvider {
+    func placeholder(in context: Context) -> LogoEntry { LogoEntry() }
+    func getSnapshot(in context: Context, completion: @escaping (LogoEntry) -> Void) {
+        completion(LogoEntry())
+    }
+    func getTimeline(in context: Context, completion: @escaping (Timeline<LogoEntry>) -> Void) {
+        completion(Timeline(entries: [LogoEntry()], policy: .never))
+    }
+}
+
+private struct GraphFaceLogo: View {
+    @Environment(\.widgetFamily) private var family
+    @Environment(\.widgetRenderingMode) private var renderingMode
+    var body: some View {
+        if family == .accessoryInline {
+            Label { Text(verbatim: SomaGraphModel.faceTitle) } icon: { Image("FaceInline").renderingMode(.template) }
+        } else if renderingMode == .fullColor {
+            Image("FaceLogo").renderingMode(.original).resizable().scaledToFit().clipShape(Circle())
+        } else {
+            Image("FaceGlyph").renderingMode(.template).resizable().scaledToFit().padding(2)
+        }
+    }
+}
+
+@main struct SomaGraphMetric: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "SomaGraphMetric", provider: LogoProvider()) { _ in
+            GraphFaceLogo()
+                .unredacted()
+                .accessibilityLabel(Text(verbatim: SomaGraphModel.faceTitle))
+                .containerBackground(.clear, for: .widget)
+        }
+        .configurationDisplayName(Text(verbatim: SomaGraphModel.faceTitle))
+        .description(Text(verbatim: SomaGraphModel.title))
+        .supportedFamilies([.accessoryCircular, .accessoryInline, .accessoryRectangular])
     }
 }
 #else
@@ -290,4 +340,5 @@ private struct MetricProvider: TimelineProvider {
         .supportedFamilies([.accessoryCircular, .accessoryInline, .accessoryRectangular])
     }
 }
+#endif
 #endif

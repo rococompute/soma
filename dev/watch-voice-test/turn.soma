@@ -1,0 +1,14 @@
+Require Import Mobile.
+
+Record model := Model { heard : string; answer : string; status : string }.
+screen := LiveApp (Model "" "" "Ready") None (Column [
+  VoiceTurn false
+    (fun t m => Model t "" "Heard")
+    (fun t m => Model (heard m) t "Answered")
+    (fun _ m => m)
+    (fun m => Model "" "" "Microphone denied")
+    (fun e m => Model "" "" (String.append "Transcription failed: " e))
+    (fun e m => Model (heard m) "" (String.append "Agent failed: " e)),
+  Readout heard, Readout answer, Readout status]).
+project (m : model) := DisplaySnapshot (answer m) (FaceLayout (Some (answer m)) None None).
+main := make_live_complication_app screen "Voice" project.

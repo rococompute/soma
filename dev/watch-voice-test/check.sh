@@ -75,11 +75,12 @@ action() {
 }
 action Reply reply
 action Refused refuse
-test "$(requests)" = 2
+action NoSpeech no-speech
+test "$(requests)" = 3
 action WrongCertificate wrong-cert
-test "$(requests)" = 2  # The app refused the handshake before sending anything.
+test "$(requests)" = 3  # The app refused the handshake before sending anything.
 action QuickTaps reply
-test "$(requests)" = 2
+test "$(requests)" = 3
 python3 - "$work/requests.log" <<'PY'
 import json, sys
 for line in open(sys.argv[1]):

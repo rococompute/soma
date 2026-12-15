@@ -3685,3 +3685,5 @@ On a booted watch simulator, `dev/watch-voice-test/widget.sh <UDID>` builds
 one recording and one transcript per take, rapid taps while sending, a
 second tap at the limit, leaving the screen, a refusing or vanished
 endpoint, and a denied microphone.
+
+A watch LiveApp can use `VoiceTurn with_audio heard reply audio denied transcription_failure agent_failure` to handle a two-sided conversation. On success the widget applies the recognized text, then the assistant reply, then any requested audio (base64-encoded AAC). It does not play audio automatically. With `false` the gateway skips synthesis. If the agent fails after transcription, the widget delivers the recognized text and calls the agent failure handler. `VoiceInput` continues to deliver its existing transcript callback. See `dev/watch-voice-test/turn.soma` for a complete LiveApp.

@@ -38,6 +38,13 @@ and `SOMA_BIN` say where things go; the top of the script lists them. The
 steps it runs are in [GRADUAL.md](GRADUAL.md#quick-start), and the build's
 requirements in [INSTALL.md](INSTALL.md).
 
+## Build a unikernel in a guest
+
+With Kykeon and the prepared builder overlay, `soma build-app PROJECT` runs
+`soma build main.soma` inside an offline guest and returns the image at
+`PROJECT/_soma/main.hvt`. Add `--boot` to run the image. See the
+[builder guide](builder/README.md) for setup and coding-agent builds.
+
 ## A first program
 
 The same function three times, with more types each time. The numbers are

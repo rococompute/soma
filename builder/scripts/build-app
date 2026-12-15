@@ -1,0 +1,280 @@
+#!/usr/bin/env python3
+"""Build a Soma unikernel application inside a Kykeon unikernel.
+
+The project's files go into a fresh guest with the builder overlay; the guest
+runs `soma build main.soma` with no network and no opam, and its workspace
+comes back through Kykeon's workspace protocol. Nothing of the project runs
+on the host: the host only stores files and boots the guest. The image and
+the build output are written to the output directory (default PROJECT/_soma).
+
+  scripts/build-app PROJECT [-o OUT] [--timeout S] [--command 'soma build main.soma']
+  scripts/build-app PROJECT --agent AGENT --task TEXT [--boot]
+
+With --agent, a Kykeon coding agent (codex, claude, grok, mini-soma-agent,
+pi, opencode, prime or muse) works on the project in the guest instead: it
+gets TEXT, with a pointer to /opt/soma-builder/AGENTS.md, and is told to
+finish with a successful `soma build main.soma`. Its model calls go through
+Kykeon's host broker. The whole workspace it leaves comes back to
+OUT/workspace (the project itself is not changed), its image to OUT/main.hvt
+and its console to OUT/agent.log. --boot then boots OUT/main.hvt under
+solo5-hvt (or solo5-vmnet when OUT/main.hvt has a network device) and prints
+its console, so the edit is seen running in a unikernel of its own.
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import secrets
+import shutil
+import socket
+import socketserver
+import stat
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+
+from app_memory import app_memory_arg
+
+# The installed Dune helper can point into _build/default. Use the source
+# checkout for its prepared overlay and the sibling Kykeon checkout.
+checkout = next((p for p in Path(__file__).resolve().parents
+                 if p.parent.name != "_build" and (p / "builder/scripts/toolchain").is_file()), None)
+kykeon = Path(os.environ["KYKEON"]).resolve() if "KYKEON" in os.environ else (
+    checkout.parent / "kykeon" if checkout else None)
+overlay = Path(os.environ["SOMA_BUILDER_OVERLAY"]).resolve() if "SOMA_BUILDER_OVERLAY" in os.environ else (
+    checkout / "builder/_build/overlay" if checkout else None)
+gateway = os.environ.get("SOMA_BUILDER_GATEWAY", "192.168.105.1")
+skip = {".jj", ".git", ".soma-cache", "_soma"}
+# How each Kykeon agent runs one task without a terminal (Agora's policy).
+headless = {
+    "codex": lambda task: ["exec", "--skip-git-repo-check", task],
+    "claude": lambda task: ["--print", "--dangerously-skip-permissions", task],
+    "grok": lambda task: ["-p", task],
+    "mini-soma-agent": lambda task: [task],
+    "muse": lambda task: ["exec", task],
+    "pi": lambda task: ["--mode", "json", "--no-session", task],
+    "opencode": lambda task: ["run", task],
+    "prime": lambda task: [task],
+}
+guide = ("This workspace is a Soma unikernel application. Before starting, read /opt/soma-builder/AGENTS.md, "
+         "which says how to check and build it here. Check every file you change with soma check, and finish only "
+         "after soma build main.soma succeeds in the workspace root, leaving main.hvt there.")
+
+
+def fields(payload):
+    count, = struct.unpack_from(">I", payload, 0)
+    offset, out = 4, []
+    for _ in range(count):
+        size, = struct.unpack_from(">I", payload, offset)
+        out.append(payload[offset + 4:offset + 4 + size])
+        offset += 4 + size
+    return out
+
+
+def encode(items):
+    return struct.pack(">I", len(items)) + b"".join(struct.pack(">I", len(i)) + i for i in items)
+
+
+def snapshot(project):
+    items = [b"workspace-v1"]
+    for path in sorted(project.rglob("*")):
+        rel = path.relative_to(project)
+        if rel.parts[0] in skip or (len(rel.parts) == 1 and rel.suffix == ".hvt"):
+            continue
+        mode = stat.S_IMODE(path.stat().st_mode)
+        kind, data = (b"directory", b"") if path.is_dir() else (b"file", path.read_bytes())
+        items += [str(rel).encode(), str(mode).encode(), kind, data]
+    return encode(items)
+
+
+def workspace_entries(data):
+    items = fields(data)
+    if not items or items[0] != b"workspace-v1" or (len(items) - 1) % 4:
+        raise ValueError("invalid workspace checkpoint")
+    for i in range(1, len(items), 4):
+        rel, mode, kind, contents = items[i:i + 4]
+        path = Path(os.fsdecode(rel))
+        if b"\x00" in rel or path.is_absolute() or ".." in path.parts or not path.parts:
+            raise ValueError(f"unsafe workspace path {rel!r}")
+        yield path, int(mode), kind, contents
+
+
+def build_outputs(data):
+    return {str(path): contents for path, _, kind, contents in workspace_entries(data)
+            if kind == b"file" and len(path.parts) == 1
+            and (path.name == "_soma-build.log" or path.suffix == ".hvt")}
+
+
+def write_workspace(data, destination):
+    """Write the guest's whole workspace (an agent's edits) under DESTINATION."""
+    with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
+        staged = Path(temp) / "workspace"
+        staged.mkdir()
+        for path, mode, kind, contents in workspace_entries(data):
+            target = staged / path
+            if kind == b"directory":
+                target.mkdir(parents=True, exist_ok=True)
+            elif kind == b"file":
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(contents)
+                target.chmod(mode & 0o755 | 0o600)
+        if destination.exists():
+            shutil.rmtree(destination)
+        staged.replace(destination)
+
+
+def boot(image, timeout):
+    """Boot IMAGE in its own Solo5 unikernel and return (status, console)."""
+    pool = Path("/Library/Application Support/Solo5Compute")
+    tender = str(pool / "solo5-hvt") if pool.is_dir() else shutil.which(os.environ.get("KYKEON_HVT", "solo5-hvt"))
+    tender = os.environ.get("AGORA_COMPUTE_HVT", tender)
+    if not tender:
+        sys.exit("build-app: --boot needs solo5-hvt on PATH (the kykeon or mirage-hvf opam switch's bin)")
+    argv = [tender, app_memory_arg(), "--", str(image)]
+    elftool = shutil.which("solo5-elftool")
+    if elftool:
+        manifest = json.loads(subprocess.check_output([elftool, "query-manifest", str(image)]))
+        devices = {device["type"] for device in manifest["devices"]}
+        if devices - {"NET_BASIC"}:
+            sys.exit(f"build-app: --boot does not attach {', '.join(sorted(devices - {'NET_BASIC'}))} devices; "
+                     f"boot {image} yourself")
+        if devices:  # solo5-vmnet gives the image's network device a host-only interface
+            argv = [shutil.which("solo5-vmnet") or "solo5-vmnet", "--", *argv]
+    try:
+        done = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                              errors="replace", timeout=timeout, stdin=subprocess.DEVNULL)
+        return done.returncode, done.stdout
+    except subprocess.TimeoutExpired as expired:
+        out = expired.stdout or ""
+        return None, out if isinstance(out, str) else out.decode(errors="replace")
+
+
+def serve(project, token, received):
+    class Handler(socketserver.BaseRequestHandler):
+        def handle(self):
+            def read(n):
+                data = b""
+                while len(data) < n:
+                    chunk = self.request.recv(n - len(data))
+                    if not chunk:
+                        raise EOFError
+                    data += chunk
+                return data
+            size, = struct.unpack(">I", read(4))
+            request = fields(read(size))
+            if request[1:2] != [token.encode()]:
+                reply = [b"error", b"bad token"]
+            elif request[0] == b"fetch":
+                reply = [b"ok", snapshot(project)]
+            elif request[0] == b"checkpoint":
+                received.append(request[2])
+                reply = [b"ok", str(len(received)).encode()]
+            else:
+                reply = [b"error", b"unknown request"]
+            body = encode(reply)
+            self.request.sendall(struct.pack(">I", len(body)) + body)
+
+    server = socketserver.ThreadingTCPServer((gateway, 0), Handler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("project", type=Path)
+    parser.add_argument("-o", "--out", type=Path)
+    parser.add_argument("--timeout", type=int, default=900)
+    parser.add_argument("--command", default="soma build main.soma")
+    parser.add_argument("--agent", default="sh", help="sh (run --command), or a Kykeon coding agent")
+    parser.add_argument("--task", help="the agent's task (with --agent)")
+    parser.add_argument("--browser-preview", metavar="IPv4:PORT",
+                        help="give this guest browser QA access to an already running application")
+    parser.add_argument("--boot", action="store_true", help="boot the returned image and print its console")
+    parser.add_argument("--boot-timeout", type=int, default=30)
+    options = parser.parse_args()
+    if options.agent != "sh" and options.agent not in headless:
+        sys.exit(f"build-app: unknown agent {options.agent} (sh, {', '.join(headless)})")
+    if options.agent != "sh" and not options.task:
+        sys.exit("build-app: --agent needs --task TEXT, what the agent should do to the application")
+    project = options.project.resolve()
+    out = (options.out or project / "_soma").resolve()
+    if not (project / "main.soma").is_file() and options.command == "soma build main.soma":
+        sys.exit(f"{project}: no main.soma. A builder project is a Soma program whose main.soma requires Sandbox.")
+    if overlay is None or kykeon is None:
+        sys.exit("build-app: set SOMA_BUILDER_OVERLAY and KYKEON when running outside a Soma checkout")
+    if not (overlay / "opt/soma/bin/soma").exists():
+        sys.exit(f"{overlay}: no builder overlay. Run builder/scripts/toolchain in the Soma checkout first.")
+    agent = kykeon / "scripts/agent.sh"
+    if not agent.exists():
+        sys.exit(f"{kykeon}: no Kykeon checkout (set KYKEON).")
+    token, received = secrets.token_hex(16), []
+    server = serve(project, token, received)
+    host, port = server.server_address
+    if options.agent == "sh":
+        command = f"{options.command} > _soma-build.log 2>&1; status=$?; tail -40 _soma-build.log; exit $status"
+        console, args = "screen", ["-c", command]
+    else:
+        # The guide goes first, so the task's own last words end the prompt.
+        qa = (" Run browser for the CDP WebSocket endpoint. Connect from this guest and open $BROWSER_PREVIEW_URL in a page target."
+              if options.browser_preview else "")
+        console, args = "raw", headless[options.agent](f"{guide}{qa} Your task: {options.task.strip()}")
+    argv = [str(agent), options.agent, "--console", console, "--stdin-null", "--timeout", str(options.timeout),
+            "--rootfs-dir", str(overlay), "--workspace-backend", f"{host}:{port}", "--workspace-token", token,
+            "--", *args]
+    if options.browser_preview:
+        argv[2:2] = ["--browser-preview", options.browser_preview]
+    env = dict(os.environ)
+    env.setdefault("KYKEON_JJ", "0")
+    # A worktree's launcher would replace the broker the main checkout runs
+    # (and every agent using it): add this run's token to that one instead.
+    main_build = kykeon.parent / "kykeon" / "build"
+    if "KYKEON_BROKER_HOME" not in env and kykeon.name != "kykeon" and (main_build / "broker.tokens").exists():
+        env["KYKEON_BROKER_HOME"] = str(main_build)
+    try:
+        with tempfile.TemporaryDirectory(prefix="soma-builder-") as run_dir:
+            argv[2:2] = ["--run-dir", run_dir]
+            result = subprocess.run(argv, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                    text=True, errors="replace", timeout=options.timeout + 120)
+    finally:
+        server.shutdown()
+        server.server_close()
+    log = result.stdout
+    out.mkdir(parents=True, exist_ok=True)
+    if options.agent != "sh":
+        (out / "agent.log").write_text(log)
+    screen = log[log.find("----- screen (final) -----"):] if "screen (final)" in log else log[-4000:]
+    print(screen.strip())
+    if not received:
+        sys.exit(f"build-app: the guest returned no workspace (launcher exit {result.returncode}); "
+                 + (f"see {out / 'agent.log'}" if options.agent != "sh" else "see the console above"))
+    outputs = build_outputs(received[-1])
+    if options.agent != "sh":
+        write_workspace(received[-1], out / "workspace")
+        print(f"build-app: the agent's workspace is in {out / 'workspace'}")
+    success = result.returncode == 0 and "agent exited with status 0 " in log
+    images = [name for name in outputs if name.endswith(".hvt")]
+    with tempfile.TemporaryDirectory(dir=out) as temp:
+        for name, data in outputs.items():
+            if name.endswith(".hvt") and not success:
+                continue
+            staged = Path(temp) / name
+            staged.write_bytes(data)
+            if name.endswith(".hvt"):
+                staged.chmod(0o755)
+            staged.replace(out / name)
+    print(f"build-app: {out}: " + (", ".join(sorted(images)) if success and images else "no image"))
+    wants_image = options.agent != "sh" or options.command == "soma build main.soma"
+    built = success and (not wants_image or "main.hvt" in images)
+    if built and options.boot and "main.hvt" in images:
+        status, console = boot(out / "main.hvt", options.boot_timeout)
+        print(f"----- {out / 'main.hvt'} -----\n{console.strip()}\n----- " +
+              ("still running after %ds; stopped -----" % options.boot_timeout if status is None
+               else f"exit status {status} -----"))
+    sys.exit(0 if built else 1)
+
+
+if __name__ == "__main__":
+    main()

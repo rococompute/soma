@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""Run two Kykeon shell participants against one Soma counter HVT without a market."""
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import json
+from http.server import ThreadingHTTPServer
+import os
+from pathlib import Path
+import re
+import runpy
+import shutil
+import secrets
+import socket
+import subprocess
+import tempfile
+import threading
+import time
+from urllib.parse import urlsplit
+
+root = Path(__file__).resolve().parents[1]
+kykeon = Path(os.environ.get("KYKEON", root.parent.parent / "kykeon"))
+image = root / "fixtures/counter_server/_soma/main.hvt"
+env = dict(os.environ, KYKEON_JJ="0")
+with tempfile.TemporaryDirectory() as directory:
+    endpoint = Path(directory) / "endpoint"
+    # Exercise the production inbox handler without provisioning a market.
+    gateway = env.get("KYKEON_GATEWAY", "192.168.105.1")
+    handler = runpy.run_path(str(root.parent.parent / "market/scripts/inbox-http.py"))["Handler"]
+    handler.config = {"agents": {}}
+    overlay = endpoint.parent / "tools"
+    (overlay / "usr/bin").mkdir(parents=True)
+    subprocess.run(["zig", "cc", "-target", "aarch64-linux-musl", "-static", "-Os",
+                    "-Wl,--image-base=0x400000", root / "scripts/tests/peer-browser.c",
+                    "-o", overlay / "usr/bin/check-peer"], check=True)
+    target = "aarch64-unknown-linux-musl"
+    artifacts = endpoint.parent / "cargo"
+    subprocess.run(["cargo", "build", "--locked", "--release", "--target", target],
+                   cwd=root / "scripts/tests/counter-cdp",
+                   env=dict(env, CARGO_TARGET_DIR=str(artifacts),
+                            CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER="rust-lld",
+                            RUSTFLAGS="-C linker-flavor=ld.lld -C relocation-model=static -C link-arg=--image-base=0x400000"),
+                   check=True)
+    shutil.copy2(artifacts / target / "release/counter-cdp", overlay / "usr/bin/counter-cdp")
+    for i in range(2):
+        token = secrets.token_hex(32)
+        participant = endpoint.parent / str(i)
+        request = participant / "1-ab"
+        request.mkdir(parents=True)
+        (request / "prompt.txt").write_text("Report the URI of your QA browser.")
+        (request / "kind").write_text("answer")
+        (participant / "token").write_text(token)
+        (participant / "status").write_text(f"participant qa-{i}")
+        handler.config["agents"][str(i)] = {"token_sha256": hashlib.sha256(token.encode()).hexdigest(),
+                                            "inbox": str(participant), "status": str(participant / "status")}
+    class PeerStatus(handler):
+        def do_GET(self):
+            name, folder = self.agent()
+            if self.path == "/v1/status" and name and (Path(folder) / "1-ab/reply.txt").exists():
+                other = endpoint.parent / str(1 - int(name)) / "1-ab/reply.txt"
+                deadline = time.monotonic() + 30
+                while not other.is_file():
+                    if time.monotonic() > deadline:
+                        return self.fail(503, "peer browser not ready")
+                    time.sleep(0.05)
+                uri = json.loads(other.read_text())["uri"]
+                peer = urlsplit(uri)
+                # The host lacks the agent's egress filter. This checks the
+                # browser-side ingress boundary independently while both run.
+                try:
+                    with socket.create_connection((peer.hostname, peer.port), timeout=0.6):
+                        return self.fail(500, "non-owner reached the CDP listener")
+                except TimeoutError:
+                    pass
+                return self.send(200, {"status": uri})
+            super().do_GET()
+
+    with ThreadingHTTPServer((gateway, 0), PeerStatus) as inbox, (endpoint.parent / "preview.log").open("w+") as log:
+        threading.Thread(target=inbox.serve_forever, daemon=True).start()
+        app = subprocess.Popen([root / "scripts/serve-preview", image, "--endpoint-file", endpoint],
+                               env=env, stdout=log, stderr=subprocess.STDOUT)
+        try:
+            deadline = time.monotonic() + 50
+            while not endpoint.exists():
+                if app.poll() is not None or time.monotonic() >= deadline:
+                    log.seek(0)
+                    raise RuntimeError("preview unavailable\n" + log.read()[-1500:])
+                time.sleep(0.1)
+            def exercise(index):
+                command = ("market-inbox status && browser > /tmp/cdp && cat /tmp/cdp && "
+                           'counter-cdp "$(cat /tmp/cdp)" && '
+                           "printf '{\"uri\":\"%s\"}' \"$(cat /tmp/cdp)\" > /tmp/reply && "
+                           "market-inbox reply 1-ab /tmp/reply && market-inbox status > /tmp/peer && "
+                           "check-peer < /tmp/peer")
+                run = subprocess.run([kykeon / "scripts/agent.sh", "sh", "--browser-preview",
+                                      endpoint.read_text().strip(), "--browser-log-dir", endpoint.parent / str(index) / "browsers",
+                                      "--rootfs-dir", overlay, "--market-inbox",
+                                      f"{gateway}:{inbox.server_port}", "--market-token-file",
+                                      endpoint.parent / str(index) / "token", "--console", "raw", "--timeout", "100",
+                                      "--stdin-null", "--", "-c", command], env=env, capture_output=True,
+                                     text=True, errors="replace", timeout=150)
+                out = run.stdout + run.stderr
+                uri = re.search(r"ws://[\d.]+:\d+/devtools/browser/[\da-f-]+", out)
+                evidence = [f"participant qa-{index}", "peer browser denied", "Counter", "Count: 1",
+                            "agent exited with status 0"]
+                if run.returncode or not uri or any(marker not in out for marker in evidence):
+                    raise RuntimeError(f"participant {index} did not complete the counter interaction\n{out[-4500:]}")
+                telemetry, = (endpoint.parent / str(index) / "browsers").glob("*.log")
+                assert re.fullmatch("[0-9a-f]{32}", telemetry.stem)
+                events = telemetry.read_text()
+                assert "Chromium ready for agent QA" in events and "Browser launcher stopped" in events
+                assert "ws://" not in events
+                return uri[0]
+            with ThreadPoolExecutor(max_workers=2) as workers:
+                sessions = list(workers.map(exercise, range(2)))
+            if sessions[0] == sessions[1]:
+                raise RuntimeError("participants shared one CDP session")
+            print("Two independent browser sessions clicked the live counter. Both reached Count: 1.")
+        finally:
+            inbox.shutdown()
+            app.terminate()
+            app.wait(timeout=10)
+    if endpoint.exists():
+        raise RuntimeError("preview endpoint survived shutdown")
