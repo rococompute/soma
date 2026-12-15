@@ -14,6 +14,8 @@ import tempfile
 import threading
 import time
 
+from app_memory import app_memory_arg
+
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("image", type=Path)
 parser.add_argument("--endpoint-file", required=True, type=Path)
@@ -33,7 +35,7 @@ with path.with_name(path.name + ".lock").open("a") as lock:
     tender = str(pool / "solo5-hvt") if pool.is_dir() else os.environ.get("KYKEON_HVT", "solo5-hvt")
     tender = os.environ.get("AGORA_COMPUTE_HVT", tender)
     child = subprocess.Popen([os.environ.get("KYKEON_VMNET", "solo5-vmnet"),
-                              "--no-dns", f"--serve-tcp={args.port}", "--", tender, "--mem=" + os.environ.get("SOMA_APP_MEMORY_MIB", "256"), "--", str(args.image)],
+                              "--no-dns", f"--serve-tcp={args.port}", "--", tender, app_memory_arg(), "--", str(args.image)],
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                              errors="replace", start_new_session=True)
     def stop(*_):

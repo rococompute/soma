@@ -1,5 +1,8 @@
 # soma-builder
 
+The builder now lives in the Soma repository under `builder/`. Use
+`soma build-app PROJECT` for guest builds and make future builder changes there.
+
 Builds Soma unikernel applications inside a Kykeon unikernel.
 
 An application here is a Soma program whose `main.soma` requires `Sandbox`:
@@ -17,7 +20,7 @@ program, and nothing that links an ordinary executable.
 
 ```sh
 scripts/build-app fixtures/hello
-solo5-hvt --mem=256 -- fixtures/hello/_soma/main.hvt
+solo5-hvt --mem=32 -- fixtures/hello/_soma/main.hvt
 ```
 
 `build-app` boots a fresh Kykeon shell guest with the builder overlay,
@@ -28,7 +31,19 @@ command in the guest instead (for example `soma check web/server.soma`).
 The hello image prints `hello from a unikernel built in a unikernel` and exits
 with status 0. The same build command accepts a project directory such as
 `fixtures/counter_server`. To boot that image with its network device, use
-`solo5-vmnet -- solo5-hvt --mem=256 -- fixtures/counter_server/_soma/main.hvt`.
+`solo5-vmnet -- solo5-hvt --mem=32 -- fixtures/counter_server/_soma/main.hvt`.
+
+The offline guest reuses the application objects bundled with its prepared
+Mirage project. It compares extracted source contents, rebuilds changed
+modules and their dependents, and links when needed. Repeating the same
+native build in a running guest skips compilation and linking. Each new
+`build-app` guest starts with the prepared objects for its device configuration.
+An interrupted native build retries the full set of application rules.
+
+Application boots and previews default to 32 MiB of guest RAM. For a larger
+application, set e.g. `SOMA_APP_MEMORY_MIB=128` when running
+`scripts/build-app --boot` or `scripts/serve-preview`. The build guest has
+its own memory setting.
 
 The verified launcher is the sibling Kykeon checkout with `KYKEON_IMAGE`
 pointing to a shell-hashbang build of `unikernel/dist/agent.hvt`. The
@@ -158,7 +173,7 @@ Each guest passes the WebSocket URI printed by `browser` to a test client that
 clicks the counter through CDP. The guests exchange endpoints through their
 Market fixture inboxes and check that each browser refuses its peer.
 This test requires the CDP-enabled browser HVT, its rootfs, Zig, Cargo and the Rust `aarch64-unknown-linux-musl` target.
-It runs locally without creating a market or using model credentials.
+It runs locally without creating a Market market or using model credentials.
 
 From the workspace containing the sibling checkouts, a local test using
 a separately linked CDP browser image can be repeated with:

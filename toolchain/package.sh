@@ -60,7 +60,7 @@ cp /in/AGENTS.md "$out/opt/soma-builder/AGENTS.md"
 printf '== Debian programs\n'
 programs="/usr/bin/make /bin/sh /bin/bash /usr/bin/gcc /usr/bin/cc /usr/bin/as /usr/bin/ld /usr/bin/ld.bfd \
   /usr/bin/ar /usr/bin/ranlib /usr/bin/objcopy /usr/bin/nm /usr/bin/strip /usr/bin/readelf \
-  /usr/bin/cp /usr/bin/mv /usr/bin/rm /usr/bin/mkdir /usr/bin/cat /usr/bin/sed /usr/bin/env \
+  /usr/bin/cmp /usr/bin/cp /usr/bin/mv /usr/bin/rm /usr/bin/mkdir /usr/bin/cat /usr/bin/sed /usr/bin/env \
   /usr/bin/uname /usr/bin/tr /usr/bin/dirname /usr/bin/basename"
 # Debian merges /bin and /lib into /usr; the guest has separate trees.
 # Install the requested runtime pathname even when an ancestor is a symlink.

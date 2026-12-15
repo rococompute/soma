@@ -10,7 +10,7 @@ import sys
 
 def write_recipe(project, destination):
     # Libraries, manifest and the Mirage entry point are prepared offline.
-    # Recompile the application's interfaces and native objects on every build.
+    # Keep Dune's application rules and their edges for offline incremental builds.
     objects = Path("_build/solo5/.main.eobjs")
     targets = [*sorted((project / objects / "byte").glob("*.cmi")),
                *sorted((project / objects / "native").glob("*.cmx"))]
@@ -31,16 +31,42 @@ def write_commands(project, destination, rules):
         inputs = [dep["File"][1] for dep in rule["deps"] if "File" in dep]
         dependencies[index] = {producers[path] for path in inputs if path in producers}
 
-    commands = ["#!/bin/sh", "set -eu", "cd _build/solo5"]
+    # Timestamps in a transported rootfs need not preserve build order. Compare
+    # the editable sources with the copies Dune used for the packaged objects.
+    # The compiler and library dependencies are fixed by this prepared overlay.
+    commands = ["#!/bin/sh", "set -eu", "cd _build/solo5",
+                "force=0", "if [ -e .guest-build-incomplete ]; then force=1; fi",
+                ": > .guest-build-incomplete"]
+    sources = {}
     for source in sorted(project.glob("*.ml*")):
-        if (project / "_build/solo5" / source.name).is_file():
-            commands.append(shlex.join(["cp", "-f", "../../" + source.name, source.name]))
+        staged = Path("_build/solo5") / source.name
+        if (project / staged).is_file():
+            flag = f"source_{len(sources)}"
+            sources[str(staged)] = flag
+            original, copy = shlex.quote("../../" + source.name), shlex.quote(source.name)
+            commands.extend([f"{flag}=0", f"if ! cmp -s {original} {copy}; then",
+                             f"  cp {original} .guest-source.tmp",
+                             f"  mv -f .guest-source.tmp {copy}", f"  {flag}=1", "fi"])
+
     for index in TopologicalSorter(dependencies).static_order():
-        action = rules[index]["action"]
+        rule = rules[index]
+        action = rule["action"]
         if action[:2] != ["chdir", "_build/solo5"] or action[2][0] != "run":
             raise ValueError(f"unexpected application build action in {project}: {action}")
-        commands.append(shlex.join(action[2][1:]))
-    commands.append("cp main.exe ../../dist/soma.hvt")
+        flags = ["force", *(f"built_{i}" for i in sorted(dependencies[index]))]
+        flags.extend(sources[dep["File"][1]] for dep in rule["deps"]
+                     if "File" in dep and dep["File"][1] in sources)
+        checks = [f'[ "${flag}" = 1 ]' for flag in flags]
+        for target in rule["targets"]["files"]:
+            output = Path(target).relative_to("_build/solo5")
+            checks.append(f"[ ! -f {shlex.quote(str(output))} ]")
+        commands.extend([f"built_{index}=0", "if " + " || ".join(checks) + "; then",
+                         "  " + shlex.join(action[2][1:]), f"  built_{index}=1", "fi"])
+
+    commands.extend(["if ! cmp -s main.exe ../../dist/soma.hvt; then",
+                     "  cp main.exe ../../dist/.soma.hvt.tmp",
+                     "  mv -f ../../dist/.soma.hvt.tmp ../../dist/soma.hvt", "fi",
+                     "rm -f .guest-build-incomplete"])
     (destination / "guest-build.sh").write_text("\n".join(commands) + "\n")
 
     makefile = destination / "Makefile"

@@ -35,6 +35,8 @@ import sys
 import tempfile
 import threading
 
+from app_memory import app_memory_arg
+
 root = Path(__file__).resolve().parents[1]
 kykeon = Path(os.environ.get("KYKEON", root.parent / "kykeon"))
 overlay = Path(os.environ.get("SOMA_BUILDER_OVERLAY", root / "_build/overlay"))
@@ -125,7 +127,7 @@ def boot(image, timeout):
     tender = os.environ.get("AGORA_COMPUTE_HVT", tender)
     if not tender:
         sys.exit("build-app: --boot needs solo5-hvt on PATH (the kykeon or mirage-hvf opam switch's bin)")
-    argv = [tender, "--mem=" + os.environ.get("SOMA_APP_MEMORY_MIB", "256"), "--", str(image)]
+    argv = [tender, app_memory_arg(), "--", str(image)]
     elftool = shutil.which("solo5-elftool")
     if elftool:
         manifest = json.loads(subprocess.check_output([elftool, "query-manifest", str(image)]))

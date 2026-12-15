@@ -34,6 +34,8 @@ import time
 import urllib.error
 import urllib.request
 
+from app_memory import app_memory_arg
+
 root = Path(__file__).resolve().parents[1]
 build_app = root / "scripts/build-app"
 apps = {
@@ -74,7 +76,7 @@ def last_line(text):
 
 
 def verify_hello(out, phrase):
-    console = subprocess.run(["solo5-hvt", "--mem=256", "--", str(out / "main.hvt")], stdout=subprocess.PIPE,
+    console = subprocess.run(["solo5-hvt", app_memory_arg(), "--", str(out / "main.hvt")], stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, text=True, errors="replace", timeout=60).stdout
     (out / "boot.log").write_text(console)
     if phrase in console.splitlines():
@@ -93,7 +95,7 @@ def verify_counter(out, _):
     if "health" not in exp:
         return False, "web/server.exp has no theorem about /health"
     log = open(out / "boot.log", "w")
-    vm = subprocess.Popen(["solo5-vmnet", "--", "solo5-hvt", "--mem=256", "--", str(out / "main.hvt")],
+    vm = subprocess.Popen(["solo5-vmnet", "--", "solo5-hvt", app_memory_arg(), "--", str(out / "main.hvt")],
                           stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
     try:
         address = None
