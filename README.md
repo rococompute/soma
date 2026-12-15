@@ -59,7 +59,7 @@ scripts/build-app fixtures/counter_server -o _build/try --agent codex --boot \
 ```
 
 `--agent` boots a Kykeon coding agent (`codex`, `claude`, `grok`,
-`mini-soma-agent`, or `pi`, `opencode`, `prime`, `muse`) in the same
+`gremlin`, or `pi`, `opencode`, `prime`, `muse`) in the same
 offline guest, with the builder overlay under its tools. The agent gets the task
 and a pointer to `/opt/soma-builder/AGENTS.md` (from
 [toolchain/AGENTS.md](toolchain/AGENTS.md)), which explains how to check
@@ -83,7 +83,7 @@ A second broker would replace the one that running agents depend on. Set
 ### Test the loop
 
 ```sh
-scripts/test-agents                                       # codex claude grok mini-soma-agent
+scripts/test-agents                                       # codex claude grok gremlin
 scripts/test-agents --app counter claude                  # one agent, one app
 ```
 
@@ -102,7 +102,7 @@ Each run's agent log, workspace, image and boot console are kept in
 `_build/test-agents/RUN/AGENT-APP`.
 
 On 2026-12-06 every run passed. With Kykeon `844a23b` and Soma `c893613`,
-Codex, Claude, Grok and mini-soma-agent passed both apps. pi (on ChatGPT),
+Codex, Claude, Grok and gremlin passed both apps. pi (on ChatGPT),
 opencode, prime and muse passed hello. Most runs took 30 to 150 s. Claude's
 counter runs took 5 to 13 minutes, because it checks its own work
 at length. Agora gives a guest 240 s, so allow more time for a turn like that.
@@ -142,7 +142,7 @@ trixie arm64), kept as `soma-builder-tc` between runs:
   are shell scripts. Kykeon's dummy shell runs them from commit `61ae727`
   on, so build the Kykeon guest from `main` at that commit or later and set
   `KYKEON_IMAGE` to the built image. Agents whose commands go through bash
-  (Codex, Claude, mini-soma-agent) are not affected, because bash runs a
+  (Codex, Claude, gremlin) are not affected, because bash runs a
   script itself when the kernel won't.
 - **Workspace limits.** Kykeon's workspace protocol carries files of at
   most 8 MiB and 48 MiB in all. The image comes back through it, so an image

@@ -21,7 +21,7 @@ fi
 
 [ -d "$OPAMROOT" ] || { step "opam root"; opam init --bare --disable-sandboxing -n; }
 
-# Soma, built the way mini-soma-agent's guest checker is: Debian's OCaml.
+# Soma, built the way gremlin's guest checker is: Debian's OCaml.
 rev=$(cat /in/soma.rev)
 if [ ! -x /opt/soma-src/_build/install/default/bin/soma ] ||
    [ "$(cat /opt/.soma-built-rev 2>/dev/null)" != "$rev" ]; then

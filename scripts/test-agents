@@ -15,7 +15,7 @@ nothing of the app running on the host:
            /?count=41 (the counter, unchanged).
 
   scripts/test-agents [--app hello|counter|all] [AGENT ...]
-                      (default: codex claude grok mini-soma-agent)
+                      (default: codex claude grok gremlin)
 
 Each run's files stay in _build/test-agents/RUN/AGENT-APP (agent.log, the
 workspace and the image). Needs the overlay (scripts/toolchain), KYKEON
@@ -138,7 +138,7 @@ verify = {"hello": verify_hello, "counter": verify_counter}
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("agents", nargs="*", default=["codex", "claude", "grok", "mini-soma-agent"])
+    parser.add_argument("agents", nargs="*", default=["codex", "claude", "grok", "gremlin"])
     parser.add_argument("--app", choices=[*apps, "all"], default="all")
     parser.add_argument("--timeout", type=int, default=900, help="seconds for each agent run")
     options = parser.parse_args()
