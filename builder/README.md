@@ -156,8 +156,8 @@ trixie arm64), kept as `soma-integrated-builder-tc` between runs:
   `KYKEON_PI_PROVIDER=chatgpt` worked.
 - **Agora markets.** Agora launches each guest with its worker's
   environment. Setting `KYKEON_ROOTFS_DIR` to this `_build/overlay` gives
-  every guest the builder. That variable needs Kykeon's `soma-builder-agents`
-  branch (`844a23b`). The market's agents then need the guide in their
+  every guest the builder. Kykeon supports this on `main` from `2d072092`.
+  The market's agents then need the guide in their
   prompts, or a request that points them at `/opt/soma-builder/AGENTS.md`.
 
 ### Browser QA
